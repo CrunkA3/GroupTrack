@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#14261e">
+    <title>GroupTrack — gemeinsam unterwegs</title>
+    <link rel="stylesheet" href="/vendor/maplibre-gl.css">
+    <link rel="stylesheet" href="/styles.css">
+    <script defer src="/vendor/maplibre-gl.js"></script>
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar" aria-label="Event und Teilnehmende">
+        <header class="brand">
+          <div class="brand-mark" aria-hidden="true">G</div>
+          <div><h1>GroupTrack</h1><p>Gemeinsam unterwegs</p></div>
+          <button class="icon-button mobile-close" id="close-sidebar" aria-label="Menü schließen">×</button>
+        </header>
+
+        <section class="event-section">
+          <div class="section-label"><span>DEIN EVENT</span><button class="text-button" id="new-event">＋ Neu</button></div>
+          <label class="sr-only" for="event-select">Event auswählen</label>
+          <select id="event-select" class="event-select"></select>
+          <div class="event-status"><span class="status-dot"></span><span id="event-status-label">Live</span><button class="text-button" id="toggle-event-status">Beenden</button></div>
+        </section>
+
+        <section class="people-section">
+          <div class="section-label"><span>TEILNEHMENDE</span><span class="count-pill" id="participant-count">0</span></div>
+          <div id="participant-list" class="participant-list"></div>
+          <button class="add-person-button" id="add-participant">＋ Person hinzufügen</button>
+        </section>
+
+        <section class="route-section">
+          <div class="section-label"><span>STRECKE & POIs</span></div>
+          <div class="route-summary">
+            <span class="route-icon" aria-hidden="true">↗</span>
+            <span><strong id="route-distance">0 km</strong><small>Geplante Strecke</small></span>
+          </div>
+          <div id="poi-list" class="poi-list"></div>
+        </section>
+
+        <section class="source-section">
+          <div class="section-label"><span>TRACK IMPORTIEREN</span></div>
+          <p>GPX- oder GeoJSON-Datei</p>
+          <button class="source-button" id="import-track"><span aria-hidden="true">⇧</span> Datei importieren</button>
+          <input id="track-file" type="file" accept=".gpx,.geojson,.json,application/gpx+xml,application/geo+json,application/json" hidden>
+        </section>
+
+        <footer class="sidebar-footer">
+          <span class="privacy-lock" aria-hidden="true">⌑</span>
+          <span>Deine Daten bleiben auf diesem Gerät.</span>
+        </footer>
+      </aside>
+
+      <section class="map-area" aria-label="Live-Karte">
+        <div id="map" role="application" aria-label="Interaktive 3D-Karte"></div>
+        <header class="map-header">
+          <button class="icon-button menu-button" id="open-sidebar" aria-label="Menü öffnen">☰</button>
+          <div class="map-event-heading"><span class="eyebrow">LIVE-ÜBERSICHT</span><strong id="map-event-name">Zürich City Run</strong></div>
+          <div class="map-header-actions">
+            <button class="tool-button" id="flyover-button" title="Strecke abfliegen"><span aria-hidden="true">◈</span><span class="button-label">Flyover</span></button>
+            <button class="tool-button" id="export-event" title="Eventdaten als Datei exportieren"><span aria-hidden="true">⇧</span><span class="button-label">Export</span></button>
+            <button class="tool-button primary-tool" id="location-button" title="Eigene Position anzeigen"><span aria-hidden="true">◎</span><span class="button-label">Mein Standort</span></button>
+          </div>
+        </header>
+
+        <nav class="map-tools" aria-label="Kartenwerkzeuge">
+          <button class="map-tool" id="route-mode" title="Geplante Strecke zeichnen">⌁ <span class="button-label">Strecke</span></button>
+          <button class="map-tool" id="poi-mode" title="Versorgungsstelle oder Ziel hinzufügen">⚑ <span class="button-label">POI</span></button>
+        </nav>
+        <div id="map-hint" class="map-hint" hidden></div>
+        <div id="map-details" class="map-details" hidden></div>
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
+        <div class="map-legend"><span><i class="legend-line planned"></i> Geplant</span><span><i class="legend-line completed"></i> Gelaufen</span></div>
+      </section>
+    </main>
+
+    <dialog id="participant-dialog" class="app-dialog">
+      <form method="dialog" id="participant-form">
+        <div class="dialog-heading"><div><span class="eyebrow">EVENT-TEAM</span><h2 id="participant-dialog-title">Person hinzufügen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <label for="person-name">Name</label><input id="person-name" name="name" required maxlength="48" autocomplete="name" placeholder="z. B. Alex">
+        <div class="form-row"><div><label for="person-pace">Tempo (km/h)</label><input id="person-pace" name="pace" type="number" min="0.5" max="40" step="0.1" value="8" required></div><div><label for="person-color">Farbe</label><input id="person-color" name="color" type="color" value="#6178e5"></div></div>
+        <label for="person-location">Position</label><select id="person-location" name="location"><option value="map">Kartenmittelpunkt</option><option value="gps">Mein aktueller Standort</option></select>
+        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" id="save-person" value="default">Person hinzufügen</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="event-dialog" class="app-dialog">
+      <form method="dialog" id="event-form">
+        <div class="dialog-heading"><div><span class="eyebrow">NEUER PLAN</span><h2>Event erstellen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <label for="event-name">Eventname</label><input id="event-name" name="name" required maxlength="64" placeholder="z. B. Sommerwanderung">
+        <label for="event-date">Datum <span class="optional">(optional)</span></label><input id="event-date" name="date" type="date">
+        <p class="dialog-note">Dein Event wird zunächst lokal auf diesem Gerät gespeichert.</p>
+        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">Event erstellen</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="poi-dialog" class="app-dialog">
+      <form method="dialog" id="poi-form">
+        <div class="dialog-heading"><div><span class="eyebrow">STRECKENPLANUNG</span><h2>POI hinzufügen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <label for="poi-name">Name</label><input id="poi-name" name="name" required maxlength="48" placeholder="z. B. Verpflegung Nord">
+        <label for="poi-type">Art</label><select id="poi-type" name="type"><option value="water">Verpflegung</option><option value="checkpoint">Zwischenziel</option><option value="finish">Ziel</option></select>
+        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">POI speichern</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="position-dialog" class="app-dialog">
+      <form method="dialog" id="position-form">
+        <div class="dialog-heading"><div><span class="eyebrow">POSITION AKTUALISIEREN</span><h2 id="position-person-name">Person</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <input id="position-person-id" name="personId" type="hidden">
+        <div class="form-row"><div><label for="position-latitude">Breitengrad</label><input id="position-latitude" name="latitude" type="number" min="-90" max="90" step="any" required></div><div><label for="position-longitude">Längengrad</label><input id="position-longitude" name="longitude" type="number" min="-180" max="180" step="any" required></div></div>
+        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">Position speichern</button></div>
+      </form>
+    </dialog>
+  </body>
+</html>
