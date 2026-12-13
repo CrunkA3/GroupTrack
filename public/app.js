@@ -259,11 +259,11 @@ async function loadSharedEventFromLink() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Event nicht verfügbar.");
     const previous = events.find((event) => event.sharing?.id === id);
-    const ownerLink = previous?.sharing?.role === "owner"
-      && (previous.sharing.ownerToken === token
-        || (!previous.sharing.ownerToken && previous.sharing.editorToken === token));
-    const keepPending = previous?.sharing?.pending && previous.sharing.revision === result.revision && role === "editor";
-    const pendingConflict = previous?.sharing?.pending && previous.sharing.revision !== result.revision && role === "editor";
+    const previousOwner = previous?.sharing?.role === "owner";
+    const keepPending = previous?.sharing?.pending
+      && previous.sharing.revision === result.revision
+      && (role === "editor" || previousOwner);
+    const pendingConflict = previous?.sharing?.pending && !keepPending;
     if (pendingConflict) {
       events.unshift({
         ...getSharedEventData(previous),
@@ -277,10 +277,10 @@ async function loadSharedEventFromLink() {
       ...latestEvent,
       id: previous?.id ?? makeId("shared"),
       sharing: {
-        ...(ownerLink ? previous.sharing : {}),
+        ...(previousOwner ? previous.sharing : {}),
         id,
-        token,
-        role: ownerLink ? "owner" : role,
+        token: previousOwner ? (previous.sharing.ownerToken ?? previous.sharing.token) : token,
+        role: previousOwner ? "owner" : role,
         revision: result.revision,
         pending: Boolean(keepPending),
         generation: previous?.sharing?.generation ?? 0,
@@ -299,7 +299,7 @@ async function loadSharedEventFromLink() {
     if (pendingConflict) {
       notify("Gleichzeitige Änderungen erkannt. Deine Version liegt als lokale Konfliktkopie vor.");
     } else {
-      notify(role === "viewer" ? "Geteiltes Event geöffnet (nur ansehen)." : "Geteiltes Event geöffnet. Änderungen werden synchronisiert.");
+      notify(shared.sharing.role === "viewer" ? "Geteiltes Event geöffnet (nur ansehen)." : "Geteiltes Event geöffnet. Änderungen werden synchronisiert.");
     }
   } catch (error) {
     notify(`Freigabelink konnte nicht geöffnet werden: ${error.message}`);
