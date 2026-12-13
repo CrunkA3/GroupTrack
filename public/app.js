@@ -321,6 +321,8 @@ function renderEvents() {
   $("#poi-mode").disabled = readOnly;
   $("#import-track").disabled = readOnly;
   $("#location-button").disabled = readOnly;
+  $("#location-button").title = positionWatchId === null ? "Eigene Position live teilen" : "Standortfreigabe beenden";
+  $("#location-button").setAttribute("aria-label", positionWatchId === null ? "Eigene Position live teilen" : "Standortfreigabe beenden");
   $("#share-event").disabled = readOnly;
   $("#location-button .button-label").textContent = positionWatchId === null ? "Mein Standort" : "Teilen beenden";
   elements.participantCount.textContent = String(selected.participants.length);

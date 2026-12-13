@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,14 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
   assert.match(created.viewerToken, /^[a-f0-9]{64}$/i);
   assert.match(created.editorToken, /^[a-f0-9]{64}$/i);
   assert.doesNotMatch(JSON.stringify(created), /viewHash|editHash/);
+  const savedRecords = await readFile(join(dataDirectory, "shared-events.json"), "utf8");
+  assert.equal(savedRecords.includes(created.viewerToken), false);
+  assert.equal(savedRecords.includes(created.editorToken), false);
+  assert.equal((await fetch(`${running.url}/api/shared-events`, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ event }),
+  })).status, 415);
 
   const resource = `${running.url}/api/shared-events/${created.id}`;
   assert.equal((await fetch(resource)).status, 401);

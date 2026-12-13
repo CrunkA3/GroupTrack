@@ -99,6 +99,44 @@ test("sanitizes stored event data before using it in the app", () => {
   assert.deepEqual(event.participants[0].track, [[8.5, 47.3]]);
 });
 
+test("preserves only well-formed local share credentials", () => {
+  const saved = [{
+    id: "shared-id",
+    name: "Gemeinsam",
+    status: "live",
+    route: [],
+    pois: [],
+    participants: [],
+    sharing: {
+      id: "12345678-1234-1234-1234-123456789abc",
+      token: "a".repeat(64),
+      role: "owner",
+      revision: 3,
+      viewerToken: "b".repeat(64),
+      editorToken: "c".repeat(64),
+      pending: true,
+      generation: 4,
+    },
+  }, {
+    id: "broken-share",
+    name: "Ungültige Freigabe",
+    route: [],
+    pois: [],
+    participants: [],
+    sharing: { id: "bad", token: "bad", role: "owner" },
+  }];
+  const storage = {
+    getItem: () => JSON.stringify(saved),
+    setItem: () => {},
+  };
+  const [event, invalid] = loadEvents(storage);
+  assert.equal(event.sharing.role, "owner");
+  assert.equal(event.sharing.revision, 3);
+  assert.equal(event.sharing.pending, true);
+  assert.equal(event.sharing.generation, 4);
+  assert.equal(invalid.sharing, undefined);
+});
+
 test("imports valid GeoJSON lines and rejects unsupported geometry", () => {
   const line = {
     type: "Feature",

@@ -19,6 +19,7 @@ const CREATE_WINDOW_MS = 60 * 60 * 1000;
 const sharedEvents = new Map();
 const createRequests = new Map();
 let persistence = Promise.resolve();
+const contentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:";
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -110,7 +111,7 @@ function sendJson(response, status, body) {
   response.writeHead(status, {
     "Cache-Control": "no-store",
     "Content-Length": Buffer.byteLength(content),
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:",
+    "Content-Security-Policy": contentSecurityPolicy,
     "Content-Type": "application/json; charset=utf-8",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -158,6 +159,10 @@ function allowCreate(request) {
 
 async function handleApi(request, response, pathname) {
   if (pathname === "/api/shared-events" && request.method === "POST") {
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      sendJson(response, 415, { error: "Content-Type application/json erforderlich." });
+      return;
+    }
     if (!allowCreate(request)) {
       sendJson(response, 429, { error: "Zu viele Events erstellt. Bitte später erneut versuchen." });
       return;
@@ -300,7 +305,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(200, {
       "Cache-Control": "no-cache",
       "Content-Length": body.length,
-      "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:",
+      "Content-Security-Policy": contentSecurityPolicy,
       "Content-Type": mimeTypes[extname(filePath)] ?? "application/octet-stream",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
