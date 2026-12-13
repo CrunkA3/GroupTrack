@@ -78,12 +78,14 @@ async function loadSharedEvents() {
     const records = JSON.parse(await readFile(sharedEventsPath, "utf8"));
     for (const [id, record] of Object.entries(records)) {
       if (!/^[a-f0-9-]{36}$/i.test(id) || !isValidHash(record?.viewHash)
-        || !isValidHash(record?.editHash) || !Number.isInteger(record?.revision)) continue;
+        || !isValidHash(record?.editHash) || (record.ownerHash !== undefined && !isValidHash(record.ownerHash))
+        || !Number.isInteger(record?.revision)) continue;
       try {
         sharedEvents.set(id, {
           event: sanitizeEvent(record.event),
           viewHash: record.viewHash,
           editHash: record.editHash,
+          ...(record.ownerHash ? { ownerHash: record.ownerHash } : {}),
           revision: record.revision,
         });
       } catch {
@@ -138,6 +140,7 @@ function getAccess(request, record) {
   const [scheme, token] = (request.headers.authorization ?? "").split(" ");
   if (scheme !== "Bearer" || !/^[a-f0-9]{64}$/i.test(token ?? "")) return null;
   const hash = Buffer.from(hashToken(token), "hex");
+  if (record.ownerHash && timingSafeEqual(hash, Buffer.from(record.ownerHash, "hex"))) return "owner";
   if (timingSafeEqual(hash, Buffer.from(record.editHash, "hex"))) return "edit";
   if (timingSafeEqual(hash, Buffer.from(record.viewHash, "hex"))) return "view";
   return null;
@@ -180,8 +183,15 @@ async function handleApi(request, response, pathname) {
     }
     const viewerToken = randomBytes(32).toString("hex");
     const editorToken = randomBytes(32).toString("hex");
+    const ownerToken = randomBytes(32).toString("hex");
     const id = randomUUID();
-    const record = { event, viewHash: hashToken(viewerToken), editHash: hashToken(editorToken), revision: 1 };
+    const record = {
+      event,
+      viewHash: hashToken(viewerToken),
+      editHash: hashToken(editorToken),
+      ownerHash: hashToken(ownerToken),
+      revision: 1,
+    };
     sharedEvents.set(id, record);
     try {
       await saveSharedEvents();
@@ -189,7 +199,7 @@ async function handleApi(request, response, pathname) {
       sharedEvents.delete(id);
       throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
     }
-    sendJson(response, 201, { id, viewerToken, editorToken, event, revision: record.revision });
+    sendJson(response, 201, { id, viewerToken, editorToken, ownerToken, event, revision: record.revision });
     return;
   }
 
@@ -217,8 +227,8 @@ async function handleApi(request, response, pathname) {
     return;
   }
   if (request.method === "DELETE") {
-    if (access !== "edit") {
-      sendJson(response, 403, { error: "Dieser Link erlaubt nur das Ansehen." });
+    if (access !== "owner" && !(access === "edit" && !record.ownerHash)) {
+      sendJson(response, 403, { error: "Nur der Besitzer kann die Freigabe beenden." });
       return;
     }
     sharedEvents.delete(match[1]);
@@ -232,7 +242,7 @@ async function handleApi(request, response, pathname) {
     return;
   }
   if (request.method === "PUT") {
-    if (access !== "edit") {
+    if (access !== "edit" && access !== "owner") {
       sendJson(response, 403, { error: "Dieser Link erlaubt nur das Ansehen." });
       return;
     }

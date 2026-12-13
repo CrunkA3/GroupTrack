@@ -111,6 +111,7 @@ test("preserves only well-formed local share credentials", () => {
       id: "12345678-1234-1234-1234-123456789abc",
       token: "a".repeat(64),
       role: "owner",
+      ownerToken: "d".repeat(64),
       revision: 3,
       viewerToken: "b".repeat(64),
       editorToken: "c".repeat(64),
@@ -131,6 +132,7 @@ test("preserves only well-formed local share credentials", () => {
   };
   const [event, invalid] = loadEvents(storage);
   assert.equal(event.sharing.role, "owner");
+  assert.equal(event.sharing.ownerToken, "d".repeat(64));
   assert.equal(event.sharing.revision, 3);
   assert.equal(event.sharing.pending, true);
   assert.equal(event.sharing.generation, 4);

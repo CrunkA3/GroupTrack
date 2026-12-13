@@ -69,10 +69,12 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
   assert.match(created.id, /^[a-f0-9-]{36}$/i);
   assert.match(created.viewerToken, /^[a-f0-9]{64}$/i);
   assert.match(created.editorToken, /^[a-f0-9]{64}$/i);
-  assert.doesNotMatch(JSON.stringify(created), /viewHash|editHash/);
+  assert.match(created.ownerToken, /^[a-f0-9]{64}$/i);
+  assert.doesNotMatch(JSON.stringify(created), /viewHash|editHash|ownerHash/);
   const savedRecords = await readFile(join(dataDirectory, "shared-events.json"), "utf8");
   assert.equal(savedRecords.includes(created.viewerToken), false);
   assert.equal(savedRecords.includes(created.editorToken), false);
+  assert.equal(savedRecords.includes(created.ownerToken), false);
   assert.equal((await fetch(`${running.url}/api/shared-events`, {
     method: "POST",
     headers: { "Content-Type": "text/plain" },
@@ -83,6 +85,7 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
   assert.equal((await fetch(resource)).status, 401);
   const viewHeaders = { Authorization: "Bearer " + created.viewerToken };
   const editHeaders = { Authorization: "Bearer " + created.editorToken };
+  const ownerHeaders = { Authorization: "Bearer " + created.ownerToken };
   assert.equal((await fetch(resource, { headers: viewHeaders })).status, 200);
   assert.equal((await fetch(resource, {
     method: "PUT",
@@ -105,6 +108,7 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
     body: JSON.stringify({ event, revision: 1 }),
   })).status, 409);
   assert.equal((await fetch(resource, { method: "DELETE", headers: viewHeaders })).status, 403);
+  assert.equal((await fetch(resource, { method: "DELETE", headers: editHeaders })).status, 403);
 
   assert.equal((await fetch(`${running.url}/api/shared-events`, {
     method: "POST",
@@ -119,6 +123,6 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
   const persisted = await afterRestart.json();
   assert.equal(persisted.event.name, update.name);
   assert.equal(persisted.revision, 2);
-  assert.equal((await fetch(resource, { method: "DELETE", headers: editHeaders })).status, 204);
+  assert.equal((await fetch(resource, { method: "DELETE", headers: ownerHeaders })).status, 204);
   assert.equal((await fetch(resource, { headers: viewHeaders })).status, 404);
 });

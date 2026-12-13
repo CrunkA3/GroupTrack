@@ -25,7 +25,7 @@ Danach [http://localhost:3000](http://localhost:3000) öffnen. Für die Karte un
 
 ## Freigabe und Datenschutz
 
-Freigabelinks sind geheime Zugriffsschlüssel: Wer den Ansichtslink besitzt, kann das Event lesen; wer den Bearbeitungslink besitzt, kann Eventdaten und Positionen ändern sowie die Freigabe beenden. Freigaben lassen sich über **Links → Freigabe beenden** widerrufen. Links sollten nur an vertraute Personen gesendet werden.
+Freigabelinks sind geheime Zugriffsschlüssel: Wer den Ansichtslink besitzt, kann das Event lesen; wer den Bearbeitungslink besitzt, kann Eventdaten und Positionen ändern. Nur der Besitzer kann über **Links → Freigabe beenden** alle Freigabelinks widerrufen. Der dafür benötigte Schlüssel wird separat und nicht im Bearbeitungslink gespeichert. Links sollten nur an vertraute Personen gesendet werden.
 
 Lokale Events liegen im Local Storage des Browsers. Geteilte Events werden in `data/shared-events.json` auf dem Server gespeichert; der Server speichert nur Hashes der Zugriffsschlüssel. Standardmäßig bindet GroupTrack nur an `127.0.0.1`. Für andere Geräte muss der Server erreichbar sein. Für den Betrieb im Internet `HOST=0.0.0.0` setzen und HTTPS über einen Reverse Proxy bereitstellen. Die GPS-Freigabe läuft nur nach ausdrücklicher Aktivierung und endet beim Stoppen oder Verlassen der Seite.
 

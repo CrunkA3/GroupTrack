@@ -175,6 +175,7 @@ async function resolveSharedConflict(event, revision) {
   });
   if (!response.ok) throw new Error("Die aktuelle Version konnte nicht geladen werden.");
   const latest = await response.json();
+  if (!events.includes(event)) return;
   const conflictCopy = {
     ...getSharedEventData(event),
     id: makeId("conflict"),
@@ -224,9 +225,10 @@ async function shareEvent() {
     event.sharing = {
       id: result.id,
       role: "owner",
-      token: result.editorToken,
+      token: result.ownerToken,
       viewerToken: result.viewerToken,
       editorToken: result.editorToken,
+      ownerToken: result.ownerToken,
       revision: result.revision,
       pending: false,
       generation: 0,
@@ -257,8 +259,19 @@ async function loadSharedEventFromLink() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Event nicht verfügbar.");
     const previous = events.find((event) => event.sharing?.id === id);
-    const ownerLink = previous?.sharing?.role === "owner" && previous.sharing.editorToken === token;
+    const ownerLink = previous?.sharing?.role === "owner"
+      && (previous.sharing.ownerToken === token
+        || (!previous.sharing.ownerToken && previous.sharing.editorToken === token));
     const keepPending = previous?.sharing?.pending && previous.sharing.revision === result.revision && role === "editor";
+    const pendingConflict = previous?.sharing?.pending && previous.sharing.revision !== result.revision && role === "editor";
+    if (pendingConflict) {
+      events.unshift({
+        ...getSharedEventData(previous),
+        id: makeId("conflict"),
+        name: `${previous.name} (Konfliktkopie)`.slice(0, 64),
+        status: "planned",
+      });
+    }
     const latestEvent = keepPending ? previous : result.event;
     const shared = {
       ...latestEvent,
@@ -283,7 +296,11 @@ async function loadSharedEventFromLink() {
     history.replaceState(null, "", `${cleanUrl.pathname}${cleanUrl.search}`);
     renderEvents();
     focusEvent(shared);
-    notify(role === "viewer" ? "Geteiltes Event geöffnet (nur ansehen)." : "Geteiltes Event geöffnet. Änderungen werden synchronisiert.");
+    if (pendingConflict) {
+      notify("Gleichzeitige Änderungen erkannt. Deine Version liegt als lokale Konfliktkopie vor.");
+    } else {
+      notify(role === "viewer" ? "Geteiltes Event geöffnet (nur ansehen)." : "Geteiltes Event geöffnet. Änderungen werden synchronisiert.");
+    }
   } catch (error) {
     notify(`Freigabelink konnte nicht geöffnet werden: ${error.message}`);
   }
@@ -856,7 +873,7 @@ $("#export-event").addEventListener("click", exportEvent);
 $("#share-event").addEventListener("click", shareEvent);
 $("#revoke-share").addEventListener("click", async () => {
   const event = activeEvent();
-  if (!event.sharing || !canEditEvent(event) || !window.confirm("Alle bisherigen Freigabelinks für dieses Event deaktivieren?")) return;
+  if (!event.sharing || event.sharing.role !== "owner" || !window.confirm("Alle bisherigen Freigabelinks für dieses Event deaktivieren?")) return;
   try {
     const response = await fetch(`/api/shared-events/${encodeURIComponent(event.sharing.id)}`, {
       method: "DELETE",
@@ -964,8 +981,9 @@ const supportedFileTypes = listTrackAdapters().flatMap((adapter) => adapter.file
 $("#import-track").title = `Unterstützt: ${supportedFileTypes} und GroupTrack-Eventdateien.`;
 renderEvents();
 initializeMap();
-loadSharedEventFromLink();
-for (const event of events) {
-  if (event.sharing?.pending && canEditEvent(event)) scheduleSharedSync(event);
-}
+loadSharedEventFromLink().finally(() => {
+  for (const event of events) {
+    if (event.sharing?.pending && canEditEvent(event)) scheduleSharedSync(event);
+  }
+});
 setInterval(pollSharedEvent, 10_000);

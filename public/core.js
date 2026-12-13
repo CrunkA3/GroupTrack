@@ -142,7 +142,13 @@ export function loadEvents(storage = globalThis.localStorage) {
                   ...(event.sharing.role === "owner"
                     && /^[a-f0-9]{64}$/i.test(event.sharing.viewerToken ?? "")
                     && /^[a-f0-9]{64}$/i.test(event.sharing.editorToken ?? "")
-                    ? { viewerToken: event.sharing.viewerToken, editorToken: event.sharing.editorToken }
+                    ? {
+                        viewerToken: event.sharing.viewerToken,
+                        editorToken: event.sharing.editorToken,
+                        ...( /^[a-f0-9]{64}$/i.test(event.sharing.ownerToken ?? "")
+                          ? { ownerToken: event.sharing.ownerToken }
+                          : {}),
+                      }
                     : {}),
                 },
               }
