@@ -6,11 +6,13 @@ import {
   estimateArrival,
   formatArrival,
   isCoordinate,
+  limitTrackPoints,
   loadEvents,
   makeId,
   saveEvents,
 } from "./core.js";
 import { importTrack, listTrackAdapters } from "./providers.js";
+import * as maplibregl from "/vendor/maplibre-gl.mjs";
 
 const $ = (selector) => document.querySelector(selector);
 const elements = {
@@ -109,7 +111,7 @@ function renderEvents() {
     updateButton.setAttribute("aria-label", updateButton.title);
     updateButton.addEventListener("click", () => openPositionDialog(participant));
     row.append(updateButton);
-    elements.participantList.append(row);
+    return row;
   });
   elements.participantList.replaceChildren(...participantRows);
 
@@ -171,6 +173,7 @@ function addLayers() {
   }
   mapReady = true;
   renderMap();
+  focusEvent(activeEvent());
 }
 
 function emptyFeatureCollection() {
@@ -245,6 +248,25 @@ function renderMap() {
       .setLngLat(poi.coordinates)
       .addTo(map));
   }
+}
+
+function focusEvent(event) {
+  if (!mapReady || !event) return;
+  const coordinates = [
+    ...(event.route ?? []),
+    ...(event.pois ?? []).map((poi) => poi.coordinates),
+    ...(event.participants ?? []).map((person) => person.position),
+  ].filter(isCoordinate);
+  if (coordinates.length === 0) return;
+  if (coordinates.length === 1) {
+    map.easeTo({ center: coordinates[0], zoom: Math.max(map.getZoom(), 14), duration: 600 });
+    return;
+  }
+  const bounds = coordinates.reduce(
+    (current, coordinate) => current.extend(coordinate),
+    new maplibregl.LngLatBounds(coordinates[0], coordinates[0]),
+  );
+  map.fitBounds(bounds, { padding: 85, maxZoom: 14, duration: 600, pitch: 45 });
 }
 
 function setMapMode(mode) {
@@ -364,10 +386,11 @@ function addParticipantFromForm(event) {
   const paceKmh = Number($("#person-pace").value);
   const color = safeColor($("#person-color").value);
   const locationChoice = $("#person-location").value;
-  const participant = { id: makeId("participant"), name, color, paceKmh, position: DEFAULT_CENTER, track: [] };
+  const targetEvent = activeEvent();
+  const participant = { id: makeId("participant"), name, color, paceKmh, position: null, track: [] };
   const finish = (coordinate) => {
     participant.position = coordinate;
-    activeEvent().participants.push(participant);
+    targetEvent.participants.push(participant);
     persist();
     renderEvents();
     form.reset();
@@ -377,7 +400,7 @@ function addParticipantFromForm(event) {
     getCurrentLocation().then(finish).catch((error) => notify(error.message));
     return;
   }
-  finish(map?.getCenter().toArray() ?? DEFAULT_CENTER);
+  finish(locationChoice === "map" ? map?.getCenter().toArray() ?? DEFAULT_CENTER : null);
 }
 
 function createNewEvent(event) {
@@ -391,6 +414,8 @@ function createNewEvent(event) {
   activeEventId = created.id;
   persist();
   renderEvents();
+  elements.mapDetails.hidden = true;
+  focusEvent(created);
   form.reset();
   elements.eventDialog.close();
   notify("Event angelegt. Zeichne jetzt eine Strecke oder füge Personen hinzu.");
@@ -405,9 +430,10 @@ function addPoiAt(coordinate) {
 
 function flyover() {
   const event = activeEvent();
-  const track = event.status === "completed"
+  const allPoints = event.status === "completed"
     ? event.participants.flatMap((participant) => participant.track ?? [])
     : event.route;
+  const track = limitTrackPoints(allPoints, 200);
   if (track.length < 2) {
     notify("Für den Flyover werden mindestens zwei Streckenpunkte benötigt.");
     return;
@@ -445,23 +471,24 @@ function importEventData(data) {
     name: `${imported.name} (Import)`.slice(0, 64),
     status: imported.status === "completed" ? "completed" : imported.status === "live" ? "live" : "planned",
     createdAt: new Date().toISOString(),
-    route: imported.route.filter(isCoordinate).map(([longitude, latitude]) => [Number(longitude), Number(latitude)]).slice(0, 10_000),
+    route: limitTrackPoints(imported.route),
     pois: imported.pois.filter((poi) => poi && typeof poi.name === "string" && isCoordinate(poi.coordinates)).slice(0, 500)
       .map((poi) => ({ id: makeId("poi"), name: poi.name.slice(0, 48), type: ["water", "checkpoint", "finish"].includes(poi.type) ? poi.type : "water", coordinates: poi.coordinates.map(Number) })),
-    participants: imported.participants.filter((person) => person && typeof person.name === "string").slice(0, 500)
+    participants: imported.participants.filter((person) => person && typeof person.name === "string").slice(0, 100)
       .map((person) => ({
         id: makeId("participant"),
         name: person.name.slice(0, 48),
         color: safeColor(person.color),
         paceKmh: Number.isFinite(Number(person.paceKmh)) && Number(person.paceKmh) > 0 ? Math.min(Number(person.paceKmh), 40) : 5,
         position: isCoordinate(person.position) ? person.position.map(Number) : null,
-        track: Array.isArray(person.track) ? person.track.filter(isCoordinate).map(([longitude, latitude]) => [Number(longitude), Number(latitude)]).slice(-10_000) : [],
+        track: limitTrackPoints(person.track),
       })),
   };
   events.unshift(copy);
   activeEventId = copy.id;
   persist();
   renderEvents();
+  focusEvent(copy);
   notify("Eventdatei importiert. Personen können das Event ebenfalls in ihre Kopie importieren.");
   return true;
 }
@@ -484,10 +511,6 @@ function handleMapClick(event) {
 }
 
 function initializeMap() {
-  if (!globalThis.maplibregl) {
-    notify("Die Kartenbibliothek konnte nicht geladen werden.");
-    return;
-  }
   map = new maplibregl.Map({
     container: elements.map,
     style: "https://tiles.openfreemap.org/styles/liberty",
@@ -511,6 +534,7 @@ elements.eventSelect.addEventListener("change", (event) => {
   activeEventId = event.target.value;
   elements.mapDetails.hidden = true;
   renderEvents();
+  focusEvent(activeEvent());
 });
 $("#new-event").addEventListener("click", () => elements.eventDialog.showModal());
 $("#add-participant").addEventListener("click", () => elements.participantDialog.showModal());
@@ -560,6 +584,7 @@ $("#toggle-event-status").addEventListener("click", () => {
 $("#import-track").addEventListener("click", () => $("#track-file").click());
 $("#track-file").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
+  const targetEvent = activeEvent();
   event.target.value = "";
   if (!file) return;
   if (file.size > 10 * 1024 * 1024) {
@@ -583,7 +608,7 @@ $("#track-file").addEventListener("change", async (event) => {
     const imported = await importTrack(adapterId, contents, { fileName: file.name });
     const name = window.prompt("Name der Person für diesen Track:", file.name.replace(/\.[^.]+$/, ""))?.trim();
     if (!name) return;
-    const colorIndex = activeEvent().participants.length;
+    const colorIndex = targetEvent.participants.length;
     const colors = ["#e76f51", "#2a9d8f", "#6674ce", "#c18a32", "#b35b87"];
     const participant = {
       id: makeId("participant"),
@@ -594,8 +619,8 @@ $("#track-file").addEventListener("change", async (event) => {
       track: imported.route,
       source: imported.source,
     };
-    activeEvent().participants.push(participant);
-    if (activeEvent().route.length < 2) activeEvent().route = imported.route;
+    targetEvent.participants.push(participant);
+    if (targetEvent.route.length < 2) targetEvent.route = imported.route;
     persist();
     renderEvents();
     notify(`${imported.route.length} Trackpunkte aus ${adapterId.toUpperCase()} importiert.`);

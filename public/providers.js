@@ -1,4 +1,4 @@
-import { isCoordinate, parseGeoJSONTrack } from "./core.js";
+import { isCoordinate, limitTrackPoints, parseGeoJSONTrack } from "./core.js";
 
 const adapters = new Map();
 
@@ -53,5 +53,5 @@ export async function importTrack(adapterId, input, context = {}) {
   if (!Array.isArray(route) || route.length < 2 || !route.every(isCoordinate)) {
     throw new Error(`Der Adapter "${adapterId}" hat keinen gültigen Track zurückgegeben.`);
   }
-  return { route, source: adapterId, importedAt: new Date().toISOString() };
+  return { route: limitTrackPoints(route), source: adapterId, importedAt: new Date().toISOString() };
 }

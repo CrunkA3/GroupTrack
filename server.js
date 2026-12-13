@@ -12,6 +12,7 @@ const mimeTypes = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".woff": "font/woff",
@@ -51,7 +52,7 @@ createServer(async (request, response) => {
     response.writeHead(200, {
       "Cache-Control": "no-cache",
       "Content-Length": body.length,
-      "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:",
+      "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:",
       "Content-Type": mimeTypes[extname(filePath)] ?? "application/octet-stream",
       "X-Content-Type-Options": "nosniff",
     });

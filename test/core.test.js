@@ -10,6 +10,7 @@ import {
   estimateArrival,
   formatArrival,
   isCoordinate,
+  limitTrackPoints,
   loadEvents,
   parseGeoJSONTrack,
   saveEvents,
@@ -22,6 +23,15 @@ test("validates longitude/latitude pairs without accepting invalid coordinates",
   assert.equal(isCoordinate([181, 0]), false);
   assert.equal(isCoordinate([0, Number.NaN]), false);
   assert.equal(isCoordinate("8,47"), false);
+});
+
+test("downsamples long tracks evenly while preserving both endpoints", () => {
+  const track = Array.from({ length: 20_001 }, (_, index) => [index / 1000, 45]);
+  const reduced = limitTrackPoints(track, 100);
+  assert.equal(reduced.length, 100);
+  assert.deepEqual(reduced[0], track[0]);
+  assert.deepEqual(reduced.at(-1), track.at(-1));
+  assert.deepEqual(limitTrackPoints([[0, 0], [181, 47]]), [[0, 0]]);
 });
 
 test("calculates a short distance and arrival time from a positive pace", () => {
@@ -66,6 +76,29 @@ test("loads demo data after malformed saved data", () => {
   assert.equal(loadEvents(storage)[0].id, "demo-zurich");
 });
 
+test("sanitizes stored event data before using it in the app", () => {
+  const saved = [{
+    id: "x".repeat(200),
+    name: "<img src=x>".repeat(10),
+    status: "untrusted",
+    route: [[8.5, 47.3], [181, 47]],
+    pois: [{ id: "poi", name: "Versorgung", type: "unknown", coordinates: [8.5, 47.3] }, null],
+    participants: [{ id: "person", name: "Alex", color: "red", paceKmh: 100, position: [8.5, 47.3], track: [[8.5, 47.3], [181, 47]] }],
+  }];
+  const storage = {
+    getItem: () => JSON.stringify(saved),
+    setItem: () => {},
+  };
+  const [event] = loadEvents(storage);
+  assert.equal(event.id.length, 100);
+  assert.equal(event.status, "planned");
+  assert.deepEqual(event.route, [[8.5, 47.3]]);
+  assert.equal(event.pois[0].type, "water");
+  assert.equal(event.participants[0].color, "#6178e5");
+  assert.equal(event.participants[0].paceKmh, 40);
+  assert.deepEqual(event.participants[0].track, [[8.5, 47.3]]);
+});
+
 test("imports valid GeoJSON lines and rejects unsupported geometry", () => {
   const line = {
     type: "Feature",
@@ -87,6 +120,10 @@ test("exposes extensible GPX and GeoJSON adapters with strict adapter contracts"
     coordinates: [[8.5, 47.3], [8.6, 47.4]],
   });
   assert.deepEqual(imported.route, [[8.5, 47.3], [8.6, 47.4]]);
+  const longTrack = Array.from({ length: 20_001 }, (_, index) => [index / 100_000, 45]);
+  const downsampled = await importTrack("geojson", { type: "LineString", coordinates: longTrack });
+  assert.equal(downsampled.route.length, 10_000);
+  assert.deepEqual(downsampled.route.at(-1), longTrack.at(-1));
   await assert.rejects(importTrack("garmin", ""), /Unbekannter Track-Adapter/);
   registerTrackAdapter({ id: "test-invalid", parse: () => [[181, 47]] });
   await assert.rejects(importTrack("test-invalid", ""), /keinen gültigen Track/);

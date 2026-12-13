@@ -1,5 +1,18 @@
 export const STORAGE_KEY = "grouptrack.events.v1";
 export const DEFAULT_CENTER = [8.5417, 47.3769];
+export const MAX_TRACK_POINTS = 10_000;
+
+export function limitTrackPoints(track, maxPoints = MAX_TRACK_POINTS) {
+  const points = Array.isArray(track)
+    ? track.filter(isCoordinate).map(([longitude, latitude]) => [Number(longitude), Number(latitude)])
+    : [];
+  const limit = Math.max(2, Math.floor(maxPoints));
+  if (points.length <= limit) return points;
+  return Array.from({ length: limit }, (_, index) => {
+    const sourceIndex = Math.round((index * (points.length - 1)) / (limit - 1));
+    return points[sourceIndex];
+  });
+}
 
 export function makeId(prefix = "item") {
   return `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -79,9 +92,46 @@ export function createDemoEvent() {
 export function loadEvents(storage = globalThis.localStorage) {
   try {
     const stored = JSON.parse(storage.getItem(STORAGE_KEY) ?? "null");
-    if (Array.isArray(stored) && stored.length > 0) return stored;
+    if (Array.isArray(stored) && stored.length > 0) {
+      const validEvents = stored.filter((event) => event
+        && typeof event.id === "string"
+        && typeof event.name === "string"
+        && Array.isArray(event.route)
+        && Array.isArray(event.pois)
+        && Array.isArray(event.participants));
+      if (validEvents.length > 0) {
+        return validEvents.map((event) => ({
+          id: event.id.slice(0, 100),
+          name: event.name.slice(0, 64),
+          status: ["planned", "live", "completed"].includes(event.status) ? event.status : "planned",
+          createdAt: typeof event.createdAt === "string" ? event.createdAt : new Date().toISOString(),
+          ...(typeof event.startsAt === "string" ? { startsAt: event.startsAt } : {}),
+          ...(typeof event.completedAt === "string" ? { completedAt: event.completedAt } : {}),
+          route: limitTrackPoints(event.route),
+          pois: event.pois.filter((poi) => poi && typeof poi.name === "string" && isCoordinate(poi.coordinates))
+            .slice(0, 500)
+            .map((poi) => ({
+              id: typeof poi.id === "string" ? poi.id.slice(0, 100) : makeId("poi"),
+              name: poi.name.slice(0, 48),
+              type: ["water", "checkpoint", "finish"].includes(poi.type) ? poi.type : "water",
+              coordinates: poi.coordinates.map(Number),
+            })),
+          participants: event.participants.filter((person) => person && typeof person.name === "string")
+            .slice(0, 500)
+            .map((person) => ({
+              id: typeof person.id === "string" ? person.id.slice(0, 100) : makeId("participant"),
+              name: person.name.slice(0, 48),
+              color: /^#[0-9a-f]{6}$/i.test(person.color ?? "") ? person.color : "#6178e5",
+              paceKmh: Number.isFinite(Number(person.paceKmh)) && Number(person.paceKmh) > 0 ? Math.min(Number(person.paceKmh), 40) : 5,
+              position: isCoordinate(person.position) ? person.position.map(Number) : null,
+              track: limitTrackPoints(person.track),
+              ...(typeof person.source === "string" ? { source: person.source.slice(0, 64) } : {}),
+            })),
+        }));
+      }
+    }
   } catch {
-    // Reset malformed or unavailable browser storage to the demo event.
+    // Reset malformed browser storage to the demo event.
   }
   const events = [createDemoEvent()];
   saveEvents(events, storage);

@@ -7,7 +7,6 @@
     <title>GroupTrack — gemeinsam unterwegs</title>
     <link rel="stylesheet" href="/vendor/maplibre-gl.css">
     <link rel="stylesheet" href="/styles.css">
-    <script defer src="/vendor/maplibre-gl.js"></script>
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -82,7 +81,7 @@
         <div class="dialog-heading"><div><span class="eyebrow">EVENT-TEAM</span><h2 id="participant-dialog-title">Person hinzufügen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <label for="person-name">Name</label><input id="person-name" name="name" required maxlength="48" autocomplete="name" placeholder="z. B. Alex">
         <div class="form-row"><div><label for="person-pace">Tempo (km/h)</label><input id="person-pace" name="pace" type="number" min="0.5" max="40" step="0.1" value="8" required></div><div><label for="person-color">Farbe</label><input id="person-color" name="color" type="color" value="#6178e5"></div></div>
-        <label for="person-location">Position</label><select id="person-location" name="location"><option value="map">Kartenmittelpunkt</option><option value="gps">Mein aktueller Standort</option></select>
+        <label for="person-location">Position</label><select id="person-location" name="location"><option value="none">Noch keine Position</option><option value="map">Kartenmittelpunkt setzen</option><option value="gps">Mein aktueller Standort (GPS)</option></select>
         <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" id="save-person" value="default">Person hinzufügen</button></div>
       </form>
     </dialog>
