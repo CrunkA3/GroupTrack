@@ -47,6 +47,8 @@ let toastTimeout;
 let positionWatchId = null;
 const syncTimers = new Map();
 const syncInProgress = new Set();
+const syncRetryDelays = new Map();
+const selfParticipantIds = new Map();
 
 const activeEvent = () => events.find((event) => event.id === activeEventId) ?? events[0];
 const canEditEvent = (event = activeEvent()) => event?.sharing?.role !== "viewer";
@@ -86,14 +88,14 @@ function saveLocalEvents() {
   }
 }
 
-function scheduleSharedSync(event) {
+function scheduleSharedSync(event, delay = 2500) {
   const id = event.sharing?.id;
-  if (!id || !event.sharing.token) return;
-  clearTimeout(syncTimers.get(id));
+  if (!id || !event.sharing.token || syncTimers.has(id)) return;
   syncTimers.set(id, setTimeout(() => {
     syncTimers.delete(id);
-    pushSharedEvent(event);
-  }, 2500));
+    const current = events.find((item) => item.id === event.id && item.sharing?.id === id);
+    if (current) pushSharedEvent(current);
+  }, delay));
 }
 
 async function pushSharedEvent(event) {
@@ -120,15 +122,18 @@ async function pushSharedEvent(event) {
       return;
     }
     if (!response.ok) throw new Error(result.error ?? "Synchronisieren fehlgeschlagen.");
+    syncRetryDelays.delete(sharing.id);
     sharing.revision = result.revision;
     sharing.conflict = false;
     if (sharing.generation === generation) sharing.pending = false;
     saveLocalEvents();
-    if (sharing.pending) scheduleSharedSync(event);
   } catch (error) {
+    syncRetryDelays.set(sharing.id, Math.min((syncRetryDelays.get(sharing.id) ?? 2500) * 2, 60_000));
     notify(`Lokal gespeichert, aber nicht synchronisiert: ${error.message}`);
   } finally {
     syncInProgress.delete(sharing.id);
+    const current = events.find((item) => item.id === event.id && item.sharing?.id === sharing.id);
+    if (current?.sharing.pending) scheduleSharedSync(current, syncRetryDelays.get(sharing.id));
   }
 }
 
@@ -482,7 +487,11 @@ function renderMap() {
     const markerElement = makeElement("button", "person-marker", participant.name.slice(0, 1).toUpperCase());
     markerElement.type = "button";
     markerElement.style.backgroundColor = safeColor(participant.color);
-    markerElement.style.color = safeColor(participant.color);
+    const rgb = safeColor(participant.color).slice(1).match(/../g).map((component) => {
+      const value = parseInt(component, 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    markerElement.style.color = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.179 ? "#000" : "#fff";
     markerElement.setAttribute("aria-label", `Standort von ${participant.name} und Ankunftszeiten anzeigen`);
     markerElement.addEventListener("click", (clickEvent) => {
       clickEvent.stopPropagation();
@@ -617,11 +626,15 @@ function toggleLocationTracking() {
     notify("Dieser Browser unterstützt keine Standortfreigabe.");
     return;
   }
-  const targetEvent = activeEvent();
+  const targetEventId = activeEvent().id;
   positionWatchId = navigator.geolocation.watchPosition(
     ({ coords }) => {
-      const isFirstPosition = !targetEvent.participants.some((person) => person.id === "me");
-      addSelfLocation([coords.longitude, coords.latitude], targetEvent);
+      const targetEvent = events.find((event) => event.id === targetEventId);
+      if (!targetEvent || !canEditEvent(targetEvent)) {
+        stopLocationTracking();
+        return;
+      }
+      const isFirstPosition = addSelfLocation([coords.longitude, coords.latitude], targetEvent);
       if (isFirstPosition) notify("Standortfreigabe aktiv. Zum Beenden erneut auf den Standort-Button tippen.");
     },
     (error) => {
@@ -652,16 +665,28 @@ function getCurrentLocation() {
 }
 
 function addSelfLocation(coordinate, event = activeEvent()) {
-  const isNew = !event.participants.some((person) => person.id === "me");
-  let participant = event.participants.find((person) => person.id === "me");
+  let participantId = selfParticipantIds.get(event.id);
+  if (!participantId) {
+    const key = `grouptrack.selfParticipant.${event.id}`;
+    try {
+      participantId = localStorage.getItem(key) || makeId("participant");
+      localStorage.setItem(key, participantId);
+    } catch {
+      participantId ??= makeId("participant");
+    }
+    selfParticipantIds.set(event.id, participantId);
+  }
+  const isNew = !event.participants.some((person) => person.id === participantId);
+  let participant = event.participants.find((person) => person.id === participantId);
   if (!participant) {
-    participant = { id: "me", name: "Du", color: "#6674ce", paceKmh: 5, position: coordinate, track: [] };
+    participant = { id: participantId, name: "Du", color: "#6674ce", paceKmh: 5, position: coordinate, track: [] };
     event.participants.push(participant);
   }
   appendPosition(participant, coordinate);
   persist(event);
   renderEvents();
   if (isNew) map?.easeTo({ center: coordinate, zoom: Math.max(map.getZoom(), 14), duration: 700 });
+  return isNew;
 }
 
 function addParticipantFromForm(event) {
@@ -968,6 +993,9 @@ document.addEventListener("keydown", (event) => {
 });
 window.addEventListener("pagehide", stopLocationTracking);
 document.querySelectorAll("dialog").forEach((dialog) => {
+  dialog.querySelectorAll('button[value="cancel"]').forEach((button) => {
+    button.addEventListener("click", () => dialog.close());
+  });
   dialog.addEventListener("close", () => {
     if (dialog === elements.poiDialog && mapMode === "poi") setMapMode(null);
     if (dialog === elements.poiDialog) {

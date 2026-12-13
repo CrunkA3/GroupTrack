@@ -260,6 +260,7 @@ async function handleApi(request, response, pathname) {
     const previousEvent = record.event;
     record.event = event;
     record.revision += 1;
+    const revision = record.revision;
     try {
       await saveSharedEvents();
     } catch {
@@ -267,7 +268,7 @@ async function handleApi(request, response, pathname) {
       record.revision -= 1;
       throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
     }
-    sendJson(response, 200, { revision: record.revision });
+    sendJson(response, 200, { revision });
     return;
   }
   response.writeHead(405, { Allow: "GET, PUT, DELETE" }).end();

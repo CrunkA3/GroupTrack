@@ -126,3 +126,33 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
   assert.equal((await fetch(resource, { method: "DELETE", headers: ownerHeaders })).status, 204);
   assert.equal((await fetch(resource, { headers: viewHeaders })).status, 404);
 });
+
+test("overlapping writes acknowledge their own revisions", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const event = { name: "Test", status: "live", route: [], pois: [], participants: [] };
+  const created = await (await fetch(`${running.url}/api/shared-events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event }),
+  })).json();
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const put = (revision) => fetch(resource, {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + created.editorToken, "Content-Type": "application/json" },
+    body: JSON.stringify({ event, revision }),
+  });
+
+  for (let revision = 1; revision <= 39; revision += 2) {
+    const [first, second] = await Promise.all([put(revision), put(revision + 1)]);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { revision: revision + 1 });
+    const acceptedSecond = second.status === 409 ? await put(revision + 1) : second;
+    assert.equal(acceptedSecond.status, 200);
+    assert.deepEqual(await acceptedSecond.json(), { revision: revision + 2 });
+  }
+});

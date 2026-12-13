@@ -79,51 +79,51 @@
 
     <dialog id="participant-dialog" class="app-dialog">
       <form method="dialog" id="participant-form">
-        <div class="dialog-heading"><div><span class="eyebrow">EVENT-TEAM</span><h2 id="participant-dialog-title">Person hinzufügen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <div class="dialog-heading"><div><span class="eyebrow">EVENT-TEAM</span><h2 id="participant-dialog-title">Person hinzufügen</h2></div><button type="button" class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <label for="person-name">Name</label><input id="person-name" name="name" required maxlength="48" autocomplete="name" placeholder="z. B. Alex">
         <div class="form-row"><div><label for="person-pace">Tempo (km/h)</label><input id="person-pace" name="pace" type="number" min="0.5" max="40" step="0.1" value="8" required></div><div><label for="person-color">Farbe</label><input id="person-color" name="color" type="color" value="#6178e5"></div></div>
         <label for="person-location">Position</label><select id="person-location" name="location"><option value="none">Noch keine Position</option><option value="map">Kartenmittelpunkt setzen</option><option value="gps">Mein aktueller Standort (GPS)</option></select>
-        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" id="save-person" value="default">Person hinzufügen</button></div>
+        <div class="dialog-actions"><button type="button" class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" id="save-person" value="default">Person hinzufügen</button></div>
       </form>
     </dialog>
 
     <dialog id="event-dialog" class="app-dialog">
       <form method="dialog" id="event-form">
-        <div class="dialog-heading"><div><span class="eyebrow">NEUER PLAN</span><h2>Event erstellen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <div class="dialog-heading"><div><span class="eyebrow">NEUER PLAN</span><h2>Event erstellen</h2></div><button type="button" class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <label for="event-name">Eventname</label><input id="event-name" name="name" required maxlength="64" placeholder="z. B. Sommerwanderung">
         <label for="event-date">Datum <span class="optional">(optional)</span></label><input id="event-date" name="date" type="date">
         <p class="dialog-note">Dein Event wird zunächst lokal auf diesem Gerät gespeichert.</p>
-        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">Event erstellen</button></div>
+        <div class="dialog-actions"><button type="button" class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">Event erstellen</button></div>
       </form>
     </dialog>
 
     <dialog id="poi-dialog" class="app-dialog">
       <form method="dialog" id="poi-form">
-        <div class="dialog-heading"><div><span class="eyebrow">STRECKENPLANUNG</span><h2>POI hinzufügen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <div class="dialog-heading"><div><span class="eyebrow">STRECKENPLANUNG</span><h2>POI hinzufügen</h2></div><button type="button" class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <label for="poi-name">Name</label><input id="poi-name" name="name" required maxlength="48" placeholder="z. B. Verpflegung Nord">
         <label for="poi-type">Art</label><select id="poi-type" name="type"><option value="water">Verpflegung</option><option value="checkpoint">Zwischenziel</option><option value="finish">Ziel</option></select>
-        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">POI speichern</button></div>
+        <div class="dialog-actions"><button type="button" class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">POI speichern</button></div>
       </form>
     </dialog>
 
     <dialog id="position-dialog" class="app-dialog">
       <form method="dialog" id="position-form">
-        <div class="dialog-heading"><div><span class="eyebrow">POSITION AKTUALISIEREN</span><h2 id="position-person-name">Person</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <div class="dialog-heading"><div><span class="eyebrow">POSITION AKTUALISIEREN</span><h2 id="position-person-name">Person</h2></div><button type="button" class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <input id="position-person-id" name="personId" type="hidden">
         <div class="form-row"><div><label for="position-latitude">Breitengrad</label><input id="position-latitude" name="latitude" type="number" min="-90" max="90" step="any" required></div><div><label for="position-longitude">Längengrad</label><input id="position-longitude" name="longitude" type="number" min="-180" max="180" step="any" required></div></div>
-        <div class="dialog-actions"><button class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">Position speichern</button></div>
+        <div class="dialog-actions"><button type="button" class="secondary-button" value="cancel">Abbrechen</button><button class="primary-button" value="default">Position speichern</button></div>
       </form>
     </dialog>
 
     <dialog id="share-dialog" class="app-dialog share-dialog">
       <form method="dialog" id="share-form">
-        <div class="dialog-heading"><div><span class="eyebrow">EVENT FREIGEBEN</span><h2>Mit der Gruppe teilen</h2></div><button class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
+        <div class="dialog-heading"><div><span class="eyebrow">EVENT FREIGEBEN</span><h2>Mit der Gruppe teilen</h2></div><button type="button" class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <label for="viewer-link">Link zum Ansehen</label>
         <div class="share-link-row"><input id="viewer-link" readonly><button class="secondary-button copy-link" data-copy="viewer-link" type="button">Kopieren</button></div>
         <label for="editor-link">Link zum Mitverfolgen</label>
         <div class="share-link-row"><input id="editor-link" readonly><button class="secondary-button copy-link" data-copy="editor-link" type="button">Kopieren</button></div>
         <p class="dialog-note">Der Ansichtslink ist nur lesbar. Wer den Mitverfolgen-Link besitzt, kann Positionen und Eventdaten bearbeiten. Sende Links nur an Personen, denen du vertraust.</p>
-        <div class="dialog-actions"><button class="danger-button" id="revoke-share" type="button">Freigabe beenden</button><button class="secondary-button" value="cancel">Fertig</button></div>
+        <div class="dialog-actions"><button class="danger-button" id="revoke-share" type="button">Freigabe beenden</button><button type="button" class="secondary-button" value="cancel">Fertig</button></div>
       </form>
     </dialog>
   </body>
