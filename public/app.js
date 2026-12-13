@@ -1,6 +1,5 @@
 import {
   DEFAULT_CENTER,
-  createDemoEvent,
   createEvent,
   distanceKm,
   estimateArrival,
@@ -33,6 +32,7 @@ const elements = {
   eventDialog: $("#event-dialog"),
   poiDialog: $("#poi-dialog"),
   positionDialog: $("#position-dialog"),
+  shareDialog: $("#share-dialog"),
 };
 let events = loadEvents();
 let activeEventId = events[0]?.id;
@@ -41,9 +41,15 @@ let mapReady = false;
 let markers = [];
 let mapMode = null;
 let pendingPoiCoordinates = null;
+let pendingPoiEventId = null;
+let pendingPositionEventId = null;
 let toastTimeout;
+let positionWatchId = null;
+const syncTimers = new Map();
+const syncInProgress = new Set();
 
 const activeEvent = () => events.find((event) => event.id === activeEventId) ?? events[0];
+const canEditEvent = (event = activeEvent()) => event?.sharing?.role !== "viewer";
 const safeColor = (color) => /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : "#6178e5";
 const formattedDistance = (kilometres) => `${kilometres.toFixed(1)} km`;
 
@@ -54,11 +60,232 @@ function notify(message) {
   toastTimeout = setTimeout(() => elements.toast.classList.remove("visible"), 3000);
 }
 
-function persist() {
+function persist(event = activeEvent()) {
+  if (event?.sharing && canEditEvent(event)) {
+    event.sharing.pending = true;
+    event.sharing.generation = (event.sharing.generation ?? 0) + 1;
+  }
   try {
     saveEvents(events);
   } catch {
     notify("Speichern nicht möglich. Prüfe den freien Speicherplatz im Browser.");
+  }
+  if (event?.sharing && canEditEvent(event)) scheduleSharedSync(event);
+}
+
+function getSharedEventData(event) {
+  const { id, sharing, ...data } = event;
+  return data;
+}
+
+function saveLocalEvents() {
+  try {
+    saveEvents(events);
+  } catch {
+    notify("Speichern nicht möglich. Prüfe den freien Speicherplatz im Browser.");
+  }
+}
+
+function scheduleSharedSync(event) {
+  const id = event.sharing?.id;
+  if (!id || !event.sharing.token) return;
+  clearTimeout(syncTimers.get(id));
+  syncTimers.set(id, setTimeout(() => {
+    syncTimers.delete(id);
+    pushSharedEvent(event);
+  }, 2500));
+}
+
+async function pushSharedEvent(event) {
+  const sharing = event.sharing;
+  if (!sharing?.pending || !canEditEvent(event) || syncInProgress.has(sharing.id)) return;
+  syncInProgress.add(sharing.id);
+  const generation = sharing.generation ?? 0;
+  try {
+    const response = await fetch(`/api/shared-events/${encodeURIComponent(sharing.id)}`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer " + sharing.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ event: getSharedEventData(event), revision: sharing.revision }),
+    });
+    const result = await response.json();
+    if (response.status === 409) {
+      await resolveSharedConflict(event, result.revision);
+      return;
+    }
+    if (response.status === 404 || response.status === 410) {
+      delete event.sharing;
+      saveLocalEvents();
+      renderEvents();
+      notify("Freigabe beendet. Dieses Event ist jetzt lokal gespeichert.");
+      return;
+    }
+    if (!response.ok) throw new Error(result.error ?? "Synchronisieren fehlgeschlagen.");
+    sharing.revision = result.revision;
+    sharing.conflict = false;
+    if (sharing.generation === generation) sharing.pending = false;
+    saveLocalEvents();
+    if (sharing.pending) scheduleSharedSync(event);
+  } catch (error) {
+    notify(`Lokal gespeichert, aber nicht synchronisiert: ${error.message}`);
+  } finally {
+    syncInProgress.delete(sharing.id);
+  }
+}
+
+async function pollSharedEvent() {
+  const event = activeEvent();
+  const sharing = event?.sharing;
+  if (!sharing?.token || sharing.pending || syncInProgress.has(sharing.id)) return;
+  try {
+    const response = await fetch(`/api/shared-events/${encodeURIComponent(sharing.id)}`, {
+      headers: { Authorization: "Bearer " + sharing.token },
+      cache: "no-store",
+    });
+    if (response.status === 404 || response.status === 410) {
+      delete event.sharing;
+      saveLocalEvents();
+      renderEvents();
+      notify("Freigabe beendet. Dieses Event ist jetzt lokal gespeichert.");
+      return;
+    }
+    if (!response.ok) return;
+    const result = await response.json();
+    if (sharing.pending || result.revision <= sharing.revision) return;
+    const updated = {
+      ...result.event,
+      id: event.id,
+      sharing: { ...sharing, revision: result.revision, pending: false, conflict: false },
+    };
+    const index = events.findIndex((item) => item.id === event.id);
+    if (index < 0) return;
+    events[index] = updated;
+    saveLocalEvents();
+    renderEvents();
+    notify("Eventdaten wurden synchronisiert.");
+  } catch {
+    // Keep the last saved event visible while offline.
+  }
+}
+
+async function resolveSharedConflict(event, revision) {
+  const sharing = event.sharing;
+  const response = await fetch(`/api/shared-events/${encodeURIComponent(sharing.id)}`, {
+    headers: { Authorization: "Bearer " + sharing.token },
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("Die aktuelle Version konnte nicht geladen werden.");
+  const latest = await response.json();
+  const conflictCopy = {
+    ...getSharedEventData(event),
+    id: makeId("conflict"),
+    name: `${event.name} (Konfliktkopie)`.slice(0, 64),
+    status: "planned",
+  };
+  events.unshift(conflictCopy);
+  const updated = {
+    ...latest.event,
+    id: event.id,
+    sharing: { ...sharing, revision: latest.revision ?? revision, pending: false, conflict: false },
+  };
+  events[events.indexOf(event)] = updated;
+  saveLocalEvents();
+  renderEvents();
+  notify("Gleichzeitige Änderungen erkannt. Deine Version liegt als lokale Konfliktkopie vor.");
+}
+
+function makeSharedLink(id, mode, token) {
+  const url = new URL(location.href);
+  url.searchParams.set("shared", id);
+  url.hash = `${mode}=${token}`;
+  return url.href;
+}
+
+function showShareDialog(sharing) {
+  $("#viewer-link").value = makeSharedLink(sharing.id, "view", sharing.viewerToken);
+  $("#editor-link").value = makeSharedLink(sharing.id, "edit", sharing.editorToken);
+  elements.shareDialog.showModal();
+}
+
+async function shareEvent() {
+  const event = activeEvent();
+  if (!canEditEvent(event)) return;
+  if (event.sharing?.role === "owner" && event.sharing.viewerToken && event.sharing.editorToken) {
+    showShareDialog(event.sharing);
+    return;
+  }
+  try {
+    const response = await fetch("/api/shared-events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: getSharedEventData(event) }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? "Freigabe konnte nicht erstellt werden.");
+    event.sharing = {
+      id: result.id,
+      role: "owner",
+      token: result.editorToken,
+      viewerToken: result.viewerToken,
+      editorToken: result.editorToken,
+      revision: result.revision,
+      pending: false,
+      generation: 0,
+    };
+    saveLocalEvents();
+    renderEvents();
+    showShareDialog(event.sharing);
+  } catch (error) {
+    notify(`Freigabe fehlgeschlagen: ${error.message}`);
+  }
+}
+
+async function loadSharedEventFromLink() {
+  const id = new URLSearchParams(location.search).get("shared");
+  const link = new URLSearchParams(location.hash.slice(1));
+  const role = link.has("edit") ? "editor" : link.has("view") ? "viewer" : null;
+  const token = link.get(role === "editor" ? "edit" : "view");
+  if (!id && !token) return;
+  if (!id || !role || !/^[a-f0-9-]{36}$/i.test(id) || !/^[a-f0-9]{64}$/i.test(token ?? "")) {
+    notify("Der Freigabelink ist ungültig.");
+    return;
+  }
+  try {
+    const response = await fetch(`/api/shared-events/${encodeURIComponent(id)}`, {
+      headers: { Authorization: "Bearer " + token },
+      cache: "no-store",
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? "Event nicht verfügbar.");
+    const previous = events.find((event) => event.sharing?.id === id);
+    const ownerLink = previous?.sharing?.role === "owner" && previous.sharing.editorToken === token;
+    const keepPending = previous?.sharing?.pending && previous.sharing.revision === result.revision && role === "editor";
+    const latestEvent = keepPending ? previous : result.event;
+    const shared = {
+      ...latestEvent,
+      id: previous?.id ?? makeId("shared"),
+      sharing: {
+        ...(ownerLink ? previous.sharing : {}),
+        id,
+        token,
+        role: ownerLink ? "owner" : role,
+        revision: result.revision,
+        pending: Boolean(keepPending),
+        generation: previous?.sharing?.generation ?? 0,
+      },
+    };
+    if (previous) events[events.indexOf(previous)] = shared;
+    else events.unshift(shared);
+    activeEventId = shared.id;
+    saveLocalEvents();
+    const cleanUrl = new URL(location.href);
+    cleanUrl.searchParams.delete("shared");
+    cleanUrl.hash = "";
+    history.replaceState(null, "", `${cleanUrl.pathname}${cleanUrl.search}`);
+    renderEvents();
+    focusEvent(shared);
+    notify(role === "viewer" ? "Geteiltes Event geöffnet (nur ansehen)." : "Geteiltes Event geöffnet. Änderungen werden synchronisiert.");
+  } catch (error) {
+    notify(`Freigabelink konnte nicht geöffnet werden: ${error.message}`);
   }
 }
 
@@ -80,11 +307,22 @@ function renderEvents() {
     elements.eventSelect.append(option);
   }
   elements.eventName.textContent = selected.name;
-  elements.eventStatus.textContent = selected.status === "live"
+  const statusText = selected.status === "live"
     ? "Live"
     : selected.status === "completed" ? "Abgeschlossen" : "Geplant";
+  elements.eventStatus.textContent = selected.sharing?.role === "viewer" ? `${statusText} · Nur ansehen` : statusText;
   elements.statusDot.className = `status-dot${selected.status === "live" ? "" : ` ${selected.status}`}`;
   elements.statusButton.textContent = selected.status === "live" ? "Beenden" : selected.status === "completed" ? "Fortsetzen" : "Starten";
+  const readOnly = !canEditEvent(selected);
+  $("#share-event .button-label").textContent = selected.sharing?.role === "owner" ? "Links" : "Teilen";
+  elements.statusButton.disabled = readOnly;
+  $("#add-participant").disabled = readOnly;
+  $("#route-mode").disabled = readOnly;
+  $("#poi-mode").disabled = readOnly;
+  $("#import-track").disabled = readOnly;
+  $("#location-button").disabled = readOnly;
+  $("#share-event").disabled = readOnly;
+  $("#location-button .button-label").textContent = positionWatchId === null ? "Mein Standort" : "Teilen beenden";
   elements.participantCount.textContent = String(selected.participants.length);
   const routeLength = (selected.route ?? []).reduce(
     (total, point, index, route) => index ? total + distanceKm(route[index - 1], point) : total,
@@ -109,6 +347,7 @@ function renderEvents() {
     updateButton.type = "button";
     updateButton.title = `Position von ${participant.name} aktualisieren`;
     updateButton.setAttribute("aria-label", updateButton.title);
+    updateButton.disabled = readOnly;
     updateButton.addEventListener("click", () => openPositionDialog(participant));
     row.append(updateButton);
     return row;
@@ -270,6 +509,7 @@ function focusEvent(event) {
 }
 
 function setMapMode(mode) {
+  if (mode && !canEditEvent()) return;
   mapMode = mapMode === mode ? null : mode;
   $("#route-mode").classList.toggle("active", mapMode === "route");
   $("#poi-mode").classList.toggle("active", mapMode === "poi");
@@ -281,6 +521,7 @@ function setMapMode(mode) {
 }
 
 function openPositionDialog(participant) {
+  pendingPositionEventId = activeEvent().id;
   $("#position-person-id").value = participant.id;
   $("#position-person-name").textContent = participant.name;
   const [longitude, latitude] = isCoordinate(participant.position) ? participant.position : DEFAULT_CENTER;
@@ -340,6 +581,41 @@ function appendPosition(participant, coordinate) {
   if (participant.track.length > 10_000) participant.track = participant.track.slice(-10_000);
 }
 
+function stopLocationTracking() {
+  if (positionWatchId !== null) navigator.geolocation.clearWatch(positionWatchId);
+  positionWatchId = null;
+  renderEvents();
+}
+
+function toggleLocationTracking() {
+  if (positionWatchId !== null) {
+    stopLocationTracking();
+    notify("Standortfreigabe beendet.");
+    return;
+  }
+  if (!canEditEvent()) return;
+  if (!navigator.geolocation) {
+    notify("Dieser Browser unterstützt keine Standortfreigabe.");
+    return;
+  }
+  const targetEvent = activeEvent();
+  positionWatchId = navigator.geolocation.watchPosition(
+    ({ coords }) => {
+      const isFirstPosition = !targetEvent.participants.some((person) => person.id === "me");
+      addSelfLocation([coords.longitude, coords.latitude], targetEvent);
+      if (isFirstPosition) notify("Standortfreigabe aktiv. Zum Beenden erneut auf den Standort-Button tippen.");
+    },
+    (error) => {
+      stopLocationTracking();
+      notify(error.code === error.PERMISSION_DENIED
+        ? "Die Standortfreigabe wurde nicht erteilt."
+        : "Der Standort konnte nicht ermittelt werden.");
+    },
+    { enableHighAccuracy: true, timeout: 15_000, maximumAge: 2_000 },
+  );
+  renderEvents();
+}
+
 function getCurrentLocation() {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
@@ -356,31 +632,22 @@ function getCurrentLocation() {
   });
 }
 
-function addSelfLocation(coordinate) {
-  const event = activeEvent();
+function addSelfLocation(coordinate, event = activeEvent()) {
+  const isNew = !event.participants.some((person) => person.id === "me");
   let participant = event.participants.find((person) => person.id === "me");
   if (!participant) {
     participant = { id: "me", name: "Du", color: "#6674ce", paceKmh: 5, position: coordinate, track: [] };
     event.participants.push(participant);
   }
   appendPosition(participant, coordinate);
-  persist();
+  persist(event);
   renderEvents();
-  map?.easeTo({ center: coordinate, zoom: Math.max(map.getZoom(), 14), duration: 700 });
-}
-
-async function useCurrentLocation() {
-  try {
-    const coordinate = await getCurrentLocation();
-    addSelfLocation(coordinate);
-    notify("Dein Standort wurde diesem Event hinzugefügt.");
-  } catch (error) {
-    notify(error.message);
-  }
+  if (isNew) map?.easeTo({ center: coordinate, zoom: Math.max(map.getZoom(), 14), duration: 700 });
 }
 
 function addParticipantFromForm(event) {
   event.preventDefault();
+  if (!canEditEvent()) return;
   const form = event.currentTarget;
   const name = $("#person-name").value.trim();
   const paceKmh = Number($("#person-pace").value);
@@ -389,9 +656,10 @@ function addParticipantFromForm(event) {
   const targetEvent = activeEvent();
   const participant = { id: makeId("participant"), name, color, paceKmh, position: null, track: [] };
   const finish = (coordinate) => {
+    if (!elements.participantDialog.open) return;
     participant.position = coordinate;
     targetEvent.participants.push(participant);
-    persist();
+    persist(targetEvent);
     renderEvents();
     form.reset();
     elements.participantDialog.close();
@@ -423,6 +691,7 @@ function createNewEvent(event) {
 
 function addPoiAt(coordinate) {
   pendingPoiCoordinates = coordinate;
+  pendingPoiEventId = activeEvent().id;
   $("#poi-name").value = "";
   elements.poiDialog.showModal();
   $("#poi-name").focus();
@@ -450,7 +719,7 @@ function flyover() {
 }
 
 function exportEvent() {
-  const payload = JSON.stringify({ format: "grouptrack-event-v1", event: activeEvent() }, null, 2);
+  const payload = JSON.stringify({ format: "grouptrack-event-v1", event: getSharedEventData(activeEvent()) }, null, 2);
   const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
@@ -498,6 +767,10 @@ function handleMapClick(event) {
     elements.mapDetails.hidden = true;
     return;
   }
+  if (!canEditEvent()) {
+    setMapMode(null);
+    return;
+  }
   const coordinate = [event.lngLat.lng, event.lngLat.lat];
   if (!isCoordinate(coordinate)) return;
   if (mapMode === "route") {
@@ -531,6 +804,7 @@ function initializeMap() {
 }
 
 elements.eventSelect.addEventListener("change", (event) => {
+  if (positionWatchId !== null) stopLocationTracking();
   activeEventId = event.target.value;
   elements.mapDetails.hidden = true;
   renderEvents();
@@ -542,39 +816,75 @@ $("#participant-form").addEventListener("submit", addParticipantFromForm);
 $("#event-form").addEventListener("submit", createNewEvent);
 $("#poi-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!pendingPoiCoordinates) return;
+  const targetEvent = events.find((item) => item.id === pendingPoiEventId);
+  if (!pendingPoiCoordinates || !canEditEvent(targetEvent)) return;
   const form = event.currentTarget;
-  activeEvent().pois.push({
+  targetEvent.pois.push({
     id: makeId("poi"),
     name: $("#poi-name").value.trim(),
     type: $("#poi-type").value,
     coordinates: pendingPoiCoordinates,
   });
-  persist();
+  persist(targetEvent);
   renderEvents();
   elements.poiDialog.close();
   pendingPoiCoordinates = null;
+  pendingPoiEventId = null;
 });
 $("#position-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const person = activeEvent().participants.find((participant) => participant.id === $("#position-person-id").value);
+  const targetEvent = events.find((item) => item.id === pendingPositionEventId);
+  if (!canEditEvent(targetEvent)) return;
+  const person = targetEvent?.participants.find((participant) => participant.id === $("#position-person-id").value);
   const coordinate = [Number($("#position-longitude").value), Number($("#position-latitude").value)];
   if (!person || !isCoordinate(coordinate)) {
     notify("Bitte gültige Koordinaten eingeben.");
     return;
   }
   appendPosition(person, coordinate);
-  persist();
+  persist(targetEvent);
   renderEvents();
   elements.positionDialog.close();
 });
 $("#route-mode").addEventListener("click", () => setMapMode("route"));
 $("#poi-mode").addEventListener("click", () => setMapMode("poi"));
-$("#location-button").addEventListener("click", useCurrentLocation);
+$("#location-button").addEventListener("click", toggleLocationTracking);
 $("#flyover-button").addEventListener("click", flyover);
 $("#export-event").addEventListener("click", exportEvent);
+$("#share-event").addEventListener("click", shareEvent);
+$("#revoke-share").addEventListener("click", async () => {
+  const event = activeEvent();
+  if (!event.sharing || !canEditEvent(event) || !window.confirm("Alle bisherigen Freigabelinks für dieses Event deaktivieren?")) return;
+  try {
+    const response = await fetch(`/api/shared-events/${encodeURIComponent(event.sharing.id)}`, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + event.sharing.token },
+    });
+    if (!response.ok) throw new Error("Freigabe konnte nicht beendet werden.");
+    delete event.sharing;
+    saveLocalEvents();
+    renderEvents();
+    elements.shareDialog.close();
+    notify("Alle Freigabelinks wurden deaktiviert.");
+  } catch (error) {
+    notify(error.message);
+  }
+});
+document.querySelectorAll(".copy-link").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const input = $(`#${button.dataset.copy}`);
+    try {
+      await navigator.clipboard.writeText(input.value);
+    } catch {
+      input.select();
+      document.execCommand("copy");
+    }
+    notify("Link in die Zwischenablage kopiert.");
+  });
+});
 $("#toggle-event-status").addEventListener("click", () => {
   const event = activeEvent();
+  if (!canEditEvent(event)) return;
   event.status = event.status === "live" ? "completed" : "live";
   if (event.status === "completed") event.completedAt = new Date().toISOString();
   persist();
@@ -587,6 +897,10 @@ $("#track-file").addEventListener("change", async (event) => {
   const targetEvent = activeEvent();
   event.target.value = "";
   if (!file) return;
+  if (!canEditEvent(targetEvent)) {
+    notify("Dieses Event ist nur lesbar.");
+    return;
+  }
   if (file.size > 10 * 1024 * 1024) {
     notify("Dateien dürfen höchstens 10 MB groß sein.");
     return;
@@ -621,7 +935,7 @@ $("#track-file").addEventListener("change", async (event) => {
     };
     targetEvent.participants.push(participant);
     if (targetEvent.route.length < 2) targetEvent.route = imported.route;
-    persist();
+    persist(targetEvent);
     renderEvents();
     notify(`${imported.route.length} Trackpunkte aus ${adapterId.toUpperCase()} importiert.`);
   } catch (error) {
@@ -633,9 +947,14 @@ $("#close-sidebar").addEventListener("click", () => $(".sidebar").classList.remo
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && mapMode) setMapMode(null);
 });
+window.addEventListener("pagehide", stopLocationTracking);
 document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.addEventListener("close", () => {
     if (dialog === elements.poiDialog && mapMode === "poi") setMapMode(null);
+    if (dialog === elements.poiDialog) {
+      pendingPoiCoordinates = null;
+      pendingPoiEventId = null;
+    }
   });
 });
 
@@ -643,3 +962,8 @@ const supportedFileTypes = listTrackAdapters().flatMap((adapter) => adapter.file
 $("#import-track").title = `Unterstützt: ${supportedFileTypes} und GroupTrack-Eventdateien.`;
 renderEvents();
 initializeMap();
+loadSharedEventFromLink();
+for (const event of events) {
+  if (event.sharing?.pending && canEditEvent(event)) scheduleSharedSync(event);
+}
+setInterval(pollSharedEvent, 10_000);

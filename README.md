@@ -1,32 +1,39 @@
 # GroupTrack
 
-Eine lokale Webanwendung zum gemeinsamen Planen und Verfolgen von Events mit mehreren Personen.
+Eine Webanwendung zum gemeinsamen Planen und Verfolgen von Events mit mehreren Personen.
 
 ## Starten
 
-Voraussetzung ist Node.js 20 oder neuer.
+Voraussetzung ist Node.js 22 oder neuer.
 
 ```sh
 npm ci
 npm start
 ```
 
-Danach [http://localhost:3000](http://localhost:3000) öffnen. Für den Kartenhintergrund und die 3D-Gebäude wird eine Internetverbindung benötigt. Die Browser-Standortfreigabe funktioniert auf `localhost` oder über HTTPS.
+Danach [http://localhost:3000](http://localhost:3000) öffnen. Für die Karte und 3D-Gebäude wird eine Internetverbindung benötigt. Browser-GPS ist auf `localhost` oder über HTTPS verfügbar.
 
 ## Funktionen
 
-- Interaktive, geneigte 3D-Karte mit geplanten Strecken, gelaufenen Tracks, Personen und POIs.
-- Demo-Event, eigene Events, Teilnehmende, manuell gesetzte Positionen und optionale Browser-GPS-Standorte.
-- Ungefähre Ankunftszeiten an POIs und Entfernungen zu Teilnehmenden.
-- GPX- und GeoJSON-Trackimport; Events einschließlich Strecken, POIs und Tracks können als Datei exportiert und auf einem anderen Gerät importiert werden.
-- Abgeschlossene Events bleiben lokal gespeichert; der Flyover spielt die Strecke auf der Karte ab.
-- Die Oberfläche ist für schmale Smartphone-Bildschirme geeignet.
+- Interaktive, geneigte 3D-Karte mit geplanter Strecke, gelaufenen Tracks, Personen und POIs.
+- Demo-Event, eigene Events, Teilnehmende, manuell gesetzte Positionen und ausdrücklich aktivierte Live-GPS-Freigabe.
+- Ungefähre Ankunftszeiten und Distanzen zu POIs und Teilnehmenden.
+- GPX- und GeoJSON-Trackimport; Eventdateien enthalten Strecken, POIs und Tracks, aber keine Freigabeschlüssel.
+- Eventfreigabe mit einem schreibgeschützten Ansichtslink und einem Bearbeitungslink. Geänderte Events werden geräteübergreifend synchronisiert; Konfliktversionen bleiben als lokale Kopie erhalten.
+- Abgeschlossene Events bleiben lokal gespeichert; abgeschlossene Strecken lassen sich als Flyover abspielen.
+- Für schmale Smartphone-Bildschirme geeignete Oberfläche.
+
+## Freigabe und Datenschutz
+
+Freigabelinks sind geheime Zugriffsschlüssel: Wer den Ansichtslink besitzt, kann das Event lesen; wer den Bearbeitungslink besitzt, kann Eventdaten und Positionen ändern sowie die Freigabe beenden. Freigaben lassen sich über **Links → Freigabe beenden** widerrufen. Links sollten nur an vertraute Personen gesendet werden.
+
+Lokale Events liegen im Local Storage des Browsers. Geteilte Events werden in `data/shared-events.json` auf dem Server gespeichert; der Server speichert nur Hashes der Zugriffsschlüssel. Standardmäßig bindet GroupTrack nur an `127.0.0.1`. Für andere Geräte muss der Server erreichbar sein. Für den Betrieb im Internet `HOST=0.0.0.0` setzen und HTTPS über einen Reverse Proxy bereitstellen. Die GPS-Freigabe läuft nur nach ausdrücklicher Aktivierung und endet beim Stoppen oder Verlassen der Seite.
+
+Die Ankunftszeiten sind Schätzungen anhand der Luftlinie und des angegebenen Tempos. Für genauere Prognosen wären routenbasierte Entfernungen erforderlich.
 
 ## Quellenadapter
 
-Die Anbieteranbindung ist bewusst noch nicht implementiert. Die Adapter-Schnittstelle befindet sich in `/home/runner/work/GroupTrack/GroupTrack/public/providers.js`: Ein Adapter erhält eine eindeutige `id`, einen Namen und eine asynchrone oder synchrone `parse(input, context)`-Funktion, die Trackkoordinaten als `[Längengrad, Breitengrad]` zurückgibt. `registerTrackAdapter` und `importTrack` validieren die Ausgabe; GPX und GeoJSON sind bereits als Dateiadapter registriert. Neue Anbieter können dort als separate Adapter ergänzt werden, ohne die Event- und Kartenlogik zu ändern.
-
-Es gibt derzeit weder eine offizielle Live-Anbieterschnittstelle noch einen Server. Live-Positionen werden daher im Browser manuell oder über die ausdrückliche GPS-Freigabe aktualisiert; importierte Dateien sind Momentaufnahmen. Die Events und Positionen werden im Local Storage des Browsers gespeichert. Ein Export ist eine Dateiübertragung, **keine Live-Freigabe oder Gerätesynchronisierung**. Für geteilte Live-Events, dauerhafte Links und Synchronisierung braucht es später einen Backend-Dienst mit Zugriffssteuerung und Einwilligung der Teilnehmenden.
+Die Anbindung von Garmin, COROS oder Amazfit ist bewusst noch nicht implementiert. Die Adapter-Schnittstelle befindet sich in `/home/runner/work/GroupTrack/GroupTrack/public/providers.js`: Ein Adapter benötigt eine eindeutige `id`, einen Namen und eine `parse(input, context)`-Funktion, die Trackkoordinaten als `[Längengrad, Breitengrad]` zurückgibt. `registerTrackAdapter` und `importTrack` validieren und begrenzen die Ausgabe. GPX und GeoJSON sind als Dateiadapter registriert; neue Anbieter können unabhängig von Event- und Kartenlogik ergänzt werden.
 
 ## Tests
 

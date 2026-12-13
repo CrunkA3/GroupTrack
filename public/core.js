@@ -127,6 +127,26 @@ export function loadEvents(storage = globalThis.localStorage) {
               track: limitTrackPoints(person.track),
               ...(typeof person.source === "string" ? { source: person.source.slice(0, 64) } : {}),
             })),
+          ...(event.sharing
+            && /^[a-f0-9-]{36}$/i.test(event.sharing.id ?? "")
+            && /^[a-f0-9]{64}$/i.test(event.sharing.token ?? "")
+            && ["owner", "editor", "viewer"].includes(event.sharing.role)
+            ? {
+                sharing: {
+                  id: event.sharing.id,
+                  token: event.sharing.token,
+                  role: event.sharing.role,
+                  revision: Number.isInteger(event.sharing.revision) ? event.sharing.revision : 1,
+                  pending: event.sharing.pending === true,
+                  generation: Number.isInteger(event.sharing.generation) ? event.sharing.generation : 0,
+                  ...(event.sharing.role === "owner"
+                    && /^[a-f0-9]{64}$/i.test(event.sharing.viewerToken ?? "")
+                    && /^[a-f0-9]{64}$/i.test(event.sharing.editorToken ?? "")
+                    ? { viewerToken: event.sharing.viewerToken, editorToken: event.sharing.editorToken }
+                    : {}),
+                },
+              }
+            : {}),
         }));
       }
     }

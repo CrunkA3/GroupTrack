@@ -112,9 +112,13 @@ button { cursor: pointer; }
 .form-row > div { display: grid; gap: 10px; }
 .optional { color: #99a19b; font-weight: 400; }
 .dialog-note { margin: 4px 0; color: #7c8980; font-size: 10px; line-height: 1.55; }
+.share-link-row { display: flex; gap: 7px; }
+.share-link-row input { min-width: 0; flex: 1; }
+.share-link-row .secondary-button { flex: none; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 13px; }
 .primary-button, .secondary-button { min-height: 39px; padding: 0 14px; border: 1px solid #dfe5de; border-radius: 8px; background: white; color: #405047; font-size: 11px; font-weight: 700; }
 .primary-button { border-color: var(--green); background: var(--green); color: white; }
+.danger-button { min-height: 39px; padding: 0 12px; border: 1px solid #f0d7d1; border-radius: 8px; background: #fff7f4; color: #a44e39; font-size: 10px; font-weight: 700; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @media (max-width: 760px) {

@@ -1,12 +1,24 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isCoordinate, limitTrackPoints } from "./public/core.js";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const publicRoot = resolve(root, "public");
 const mapLibreRoot = resolve(root, "node_modules/maplibre-gl/dist");
+const dataRoot = resolve(process.env.GROUPTRACK_DATA_DIR ?? resolve(root, "data"));
+const sharedEventsPath = resolve(dataRoot, "shared-events.json");
 const port = Number(process.env.PORT) || 3000;
+const host = process.env.HOST ?? "127.0.0.1";
+const MAX_BODY_BYTES = 1_000_000;
+const MAX_SHARED_EVENTS = 1_000;
+const CREATE_LIMIT = 10;
+const CREATE_WINDOW_MS = 60 * 60 * 1000;
+const sharedEvents = new Map();
+const createRequests = new Map();
+let persistence = Promise.resolve();
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -19,6 +31,233 @@ const mimeTypes = {
   ".woff2": "font/woff2",
 };
 
+function hashToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function isValidHash(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+}
+
+function sanitizeEvent(event) {
+  if (!event || typeof event.name !== "string"
+    || !Array.isArray(event.route) || !Array.isArray(event.pois) || !Array.isArray(event.participants)) {
+    throw new Error("Ungültiges Event.");
+  }
+  return {
+    name: event.name.trim().slice(0, 64) || "Neues Event",
+    status: ["planned", "live", "completed"].includes(event.status) ? event.status : "planned",
+    createdAt: typeof event.createdAt === "string" ? event.createdAt.slice(0, 40) : new Date().toISOString(),
+    ...(typeof event.startsAt === "string" ? { startsAt: event.startsAt.slice(0, 40) } : {}),
+    ...(typeof event.completedAt === "string" ? { completedAt: event.completedAt.slice(0, 40) } : {}),
+    route: limitTrackPoints(event.route),
+    pois: event.pois.filter((poi) => poi && typeof poi.name === "string" && isCoordinate(poi.coordinates))
+      .slice(0, 500)
+      .map((poi) => ({
+        id: typeof poi.id === "string" ? poi.id.slice(0, 100) : randomUUID(),
+        name: poi.name.trim().slice(0, 48) || "POI",
+        type: ["water", "checkpoint", "finish"].includes(poi.type) ? poi.type : "water",
+        coordinates: poi.coordinates.map(Number),
+      })),
+    participants: event.participants.filter((person) => person && typeof person.name === "string")
+      .slice(0, 100)
+      .map((person) => ({
+        id: typeof person.id === "string" ? person.id.slice(0, 100) : randomUUID(),
+        name: person.name.trim().slice(0, 48) || "Teilnehmende Person",
+        color: /^#[0-9a-f]{6}$/i.test(person.color ?? "") ? person.color : "#6178e5",
+        paceKmh: Number.isFinite(Number(person.paceKmh)) && Number(person.paceKmh) > 0 ? Math.min(Number(person.paceKmh), 40) : 5,
+        position: isCoordinate(person.position) ? person.position.map(Number) : null,
+        track: limitTrackPoints(person.track),
+      })),
+  };
+}
+
+async function loadSharedEvents() {
+  try {
+    const records = JSON.parse(await readFile(sharedEventsPath, "utf8"));
+    for (const [id, record] of Object.entries(records)) {
+      if (!/^[a-f0-9-]{36}$/i.test(id) || !isValidHash(record?.viewHash)
+        || !isValidHash(record?.editHash) || !Number.isInteger(record?.revision)) continue;
+      try {
+        sharedEvents.set(id, {
+          event: sanitizeEvent(record.event),
+          viewHash: record.viewHash,
+          editHash: record.editHash,
+          revision: record.revision,
+        });
+      } catch {
+        // Ignore an invalid stored event without exposing malformed data to viewers.
+      }
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("Freigegebene Events konnten nicht geladen werden.");
+  }
+}
+
+function saveSharedEvents() {
+  persistence = persistence.catch(() => {}).then(async () => {
+    await mkdir(dataRoot, { recursive: true, mode: 0o700 });
+    const temporaryPath = `${sharedEventsPath}.${randomUUID()}.tmp`;
+    const records = Object.fromEntries([...sharedEvents].map(([id, record]) => [id, record]));
+    await writeFile(temporaryPath, JSON.stringify(records), { mode: 0o600 });
+    await rename(temporaryPath, sharedEventsPath);
+  });
+  return persistence;
+}
+
+function sendJson(response, status, body) {
+  const content = JSON.stringify(body);
+  response.writeHead(status, {
+    "Cache-Control": "no-store",
+    "Content-Length": Buffer.byteLength(content),
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:",
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+  });
+  response.end(content);
+}
+
+async function readJsonBody(request) {
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY_BYTES) throw Object.assign(new Error("Request too large"), { status: 413 });
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("Invalid JSON"), { status: 400 });
+  }
+}
+
+function getAccess(request, record) {
+  const [scheme, token] = (request.headers.authorization ?? "").split(" ");
+  if (scheme !== "Bearer" || !/^[a-f0-9]{64}$/i.test(token ?? "")) return null;
+  const hash = Buffer.from(hashToken(token), "hex");
+  if (timingSafeEqual(hash, Buffer.from(record.editHash, "hex"))) return "edit";
+  if (timingSafeEqual(hash, Buffer.from(record.viewHash, "hex"))) return "view";
+  return null;
+}
+
+function allowCreate(request) {
+  const now = Date.now();
+  const address = request.socket.remoteAddress ?? "unknown";
+  const previous = createRequests.get(address) ?? { count: 0, resetAt: now + CREATE_WINDOW_MS };
+  if (now >= previous.resetAt) {
+    previous.count = 0;
+    previous.resetAt = now + CREATE_WINDOW_MS;
+  }
+  if (previous.count >= CREATE_LIMIT) return false;
+  previous.count += 1;
+  createRequests.set(address, previous);
+  return true;
+}
+
+async function handleApi(request, response, pathname) {
+  if (pathname === "/api/shared-events" && request.method === "POST") {
+    if (!allowCreate(request)) {
+      sendJson(response, 429, { error: "Zu viele Events erstellt. Bitte später erneut versuchen." });
+      return;
+    }
+    if (sharedEvents.size >= MAX_SHARED_EVENTS) {
+      sendJson(response, 507, { error: "Der Event-Speicher ist voll." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    let event;
+    try {
+      event = sanitizeEvent(body?.event);
+    } catch {
+      throw Object.assign(new Error("Ungültiges Event."), { status: 400 });
+    }
+    const viewerToken = randomBytes(32).toString("hex");
+    const editorToken = randomBytes(32).toString("hex");
+    const id = randomUUID();
+    const record = { event, viewHash: hashToken(viewerToken), editHash: hashToken(editorToken), revision: 1 };
+    sharedEvents.set(id, record);
+    try {
+      await saveSharedEvents();
+    } catch {
+      sharedEvents.delete(id);
+      throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
+    }
+    sendJson(response, 201, { id, viewerToken, editorToken, event, revision: record.revision });
+    return;
+  }
+
+  const match = pathname.match(/^\/api\/shared-events\/([a-f0-9-]{36})$/i);
+  if (!match) {
+    sendJson(response, 404, { error: "Nicht gefunden." });
+    return;
+  }
+  if (request.method !== "GET" && request.method !== "PUT" && request.method !== "DELETE") {
+    response.writeHead(405, { Allow: "GET, PUT, DELETE" }).end();
+    return;
+  }
+  const record = sharedEvents.get(match[1]);
+  if (!record) {
+    sendJson(response, 404, { error: "Event nicht gefunden." });
+    return;
+  }
+  const access = getAccess(request, record);
+  if (!access) {
+    sendJson(response, 401, { error: "Ungültiger oder fehlender Zugriffsschlüssel." });
+    return;
+  }
+  if (request.method === "GET") {
+    sendJson(response, 200, { event: record.event, revision: record.revision });
+    return;
+  }
+  if (request.method === "DELETE") {
+    if (access !== "edit") {
+      sendJson(response, 403, { error: "Dieser Link erlaubt nur das Ansehen." });
+      return;
+    }
+    sharedEvents.delete(match[1]);
+    try {
+      await saveSharedEvents();
+    } catch {
+      sharedEvents.set(match[1], record);
+      throw Object.assign(new Error("Freigabe konnte nicht beendet werden."), { status: 500 });
+    }
+    response.writeHead(204, { "Cache-Control": "no-store" }).end();
+    return;
+  }
+  if (request.method === "PUT") {
+    if (access !== "edit") {
+      sendJson(response, 403, { error: "Dieser Link erlaubt nur das Ansehen." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (!Number.isInteger(body.revision) || body.revision !== record.revision) {
+      sendJson(response, 409, { error: "Das Event wurde zwischenzeitlich geändert.", revision: record.revision });
+      return;
+    }
+    let event;
+    try {
+      event = sanitizeEvent(body?.event);
+    } catch {
+      throw Object.assign(new Error("Ungültiges Event."), { status: 400 });
+    }
+    const previousEvent = record.event;
+    record.event = event;
+    record.revision += 1;
+    try {
+      await saveSharedEvents();
+    } catch {
+      record.event = previousEvent;
+      record.revision -= 1;
+      throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
+    }
+    sendJson(response, 200, { revision: record.revision });
+    return;
+  }
+  response.writeHead(405, { Allow: "GET, PUT, DELETE" }).end();
+}
+
 function resolveStaticPath(pathname) {
   if (pathname.startsWith("/vendor/")) {
     return resolve(mapLibreRoot, pathname.slice("/vendor/".length));
@@ -26,17 +265,26 @@ function resolveStaticPath(pathname) {
   return resolve(publicRoot, `.${pathname === "/" ? "/index.html" : pathname}`);
 }
 
-createServer(async (request, response) => {
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    response.writeHead(405, { Allow: "GET, HEAD" }).end();
-    return;
-  }
-
+const server = createServer(async (request, response) => {
   let pathname;
   try {
     pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
   } catch {
     response.writeHead(400).end();
+    return;
+  }
+
+  if (pathname.startsWith("/api/")) {
+    try {
+      await handleApi(request, response, pathname);
+    } catch (error) {
+      sendJson(response, error.status ?? 500, { error: error.status ? error.message : "Serverfehler." });
+    }
+    return;
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    response.writeHead(405, { Allow: "GET, HEAD" }).end();
     return;
   }
 
@@ -55,11 +303,16 @@ createServer(async (request, response) => {
       "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org; worker-src 'self' blob:",
       "Content-Type": mimeTypes[extname(filePath)] ?? "application/octet-stream",
       "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Permissions-Policy": "geolocation=(self)",
     });
     response.end(request.method === "HEAD" ? undefined : body);
   } catch {
     response.writeHead(404).end("Not found");
   }
-}).listen(port, () => {
-  console.log(`GroupTrack läuft unter http://localhost:${port}`);
+});
+
+await loadSharedEvents();
+server.listen(port, host, () => {
+  console.log(`GroupTrack läuft unter http://${host}:${port}`);
 });
