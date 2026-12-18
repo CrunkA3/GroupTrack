@@ -81,6 +81,19 @@ button { cursor: pointer; }
 .map-tool .button-label { margin-left: 4px; font-size: 10px; font-weight: 700; }
 .map-hint { position: absolute; z-index: 2; top: 106px; left: 88px; padding: 10px 13px; border-radius: 9px; background: #193326; color: white; box-shadow: 0 3px 12px rgba(30, 48, 36, .12); font-size: 11px; }
 .map-details { position: absolute; z-index: 2; right: 22px; bottom: 60px; width: min(320px, calc(100% - 44px)); max-height: 43vh; padding: 16px; overflow: auto; border: 1px solid #e8ebe6; border-radius: 13px; background: #fff; box-shadow: 0 7px 25px rgba(30, 48, 36, .13); }
+.elevation-profile { position: absolute; z-index: 3; right: 22px; bottom: 22px; width: min(360px, calc(100% - 44px)); padding: 12px 14px 10px; border: 1px solid rgba(220, 226, 219, .95); border-radius: 13px; background: rgba(255,255,255,.96); box-shadow: 0 8px 28px rgba(30,48,36,.13); backdrop-filter: blur(8px); }
+.profile-heading { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 7px; }
+.profile-heading > div { display: grid; gap: 3px; }
+.profile-heading strong { font-size: 12px; }
+.profile-close { width: 28px; height: 28px; border: 0; border-radius: 8px; background: #f1f4ef; color: #6c786f; font-size: 17px; line-height: 1; }
+.profile-chart { height: 104px; color: #7a877f; font-size: 10px; }
+.profile-chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.profile-grid { stroke: #edf0ec; stroke-width: 1; }
+.profile-area { fill: rgba(65,110,81,.14); }
+.profile-line { fill: none; stroke: #416e51; stroke-width: 2.3; stroke-linejoin: round; stroke-linecap: round; }
+.profile-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 5px; }
+.profile-stat { display: grid; gap: 2px; color: #87918a; font-size: 8px; text-transform: uppercase; letter-spacing: .55px; }
+.profile-stat strong { color: #31483a; font-size: 10px; letter-spacing: 0; text-transform: none; }
 .details-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
 .details-heading h3 { margin: 0; font: 700 15px "Avenir Next", Avenir, sans-serif; }
 .details-heading p { margin: 4px 0 0; color: #849087; font-size: 10px; }
@@ -138,6 +151,7 @@ button { cursor: pointer; }
   .map-hint { top: 84px; right: 10px; left: 59px; width: fit-content; max-width: calc(100% - 70px); }
   .map-legend { bottom: max(12px, env(safe-area-inset-bottom)); left: 10px; gap: 9px; padding: 8px; font-size: 8px; }
   .map-details { right: 10px; bottom: 55px; width: min(300px, calc(100% - 20px)); }
+  .elevation-profile { right: 10px; bottom: 55px; width: min(330px, calc(100% - 20px)); }
   .toast { bottom: max(15px, env(safe-area-inset-bottom)); }
 }
 

@@ -60,6 +60,7 @@
           <div class="map-event-heading"><span class="eyebrow">LIVE-ÜBERSICHT</span><strong id="map-event-name">Zürich City Run</strong></div>
           <div class="map-header-actions">
             <button class="tool-button" id="flyover-button" title="Strecke abfliegen"><span aria-hidden="true">◈</span><span class="button-label">Flyover</span></button>
+            <button class="tool-button" id="terrain-button" title="3D-Gelände ein- oder ausschalten" aria-pressed="true"><span aria-hidden="true">△</span><span class="button-label">3D-Gelände</span></button>
             <button class="tool-button" id="export-event" title="Eventdaten als Datei exportieren"><span aria-hidden="true">⇧</span><span class="button-label">Export</span></button>
             <button class="tool-button" id="share-event" title="Event mit anderen teilen"><span aria-hidden="true">↗</span><span class="button-label">Teilen</span></button>
             <button class="tool-button primary-tool" id="location-button" title="Eigene Position anzeigen"><span aria-hidden="true">◎</span><span class="button-label">Mein Standort</span></button>
@@ -72,6 +73,14 @@
         </nav>
         <div id="map-hint" class="map-hint" hidden></div>
         <div id="map-details" class="map-details" hidden></div>
+        <aside id="elevation-profile" class="elevation-profile" aria-label="Höhenprofil" hidden>
+          <div class="profile-heading">
+            <div><span class="eyebrow">HÖHENPROFIL</span><strong id="profile-title">Geplante Strecke</strong></div>
+            <button type="button" class="profile-close" id="close-elevation-profile" aria-label="Höhenprofil schließen">×</button>
+          </div>
+          <div id="profile-chart" class="profile-chart" aria-live="polite">Höhendaten werden geladen…</div>
+          <div id="profile-stats" class="profile-stats"></div>
+        </aside>
         <div id="toast" class="toast" role="status" aria-live="polite"></div>
         <div class="map-legend"><span><i class="legend-line planned"></i> Geplant</span><span><i class="legend-line completed"></i> Gelaufen</span></div>
       </section>
