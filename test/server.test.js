@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +41,22 @@ async function stopServer(child) {
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.kill("SIGTERM");
   await exited;
+}
+
+function startPartialJsonPost(url, headers) {
+  let request;
+  const response = new Promise((resolve, reject) => {
+    request = httpRequest(url, { method: "POST", headers }, (result) => {
+      result.resume();
+      result.on("end", () => resolve(result.statusCode));
+    });
+    request.on("error", reject);
+    request.write('{"longitude":8.6,');
+  });
+  return {
+    complete: () => request.end('"latitude":47.4}'),
+    response,
+  };
 }
 
 test("shared events enforce viewer/editor access, revisions, and disk persistence", async (t) => {
@@ -193,14 +209,36 @@ test("Garmin tokens are owner-managed and can only append live positions for one
     headers: deviceHeaders,
     body: JSON.stringify({ longitude: 181, latitude: 47.3 }),
   })).status, 400);
+
+  const otherIssued = await fetch(tokenUrl, {
+    method: "POST",
+    headers: ownerHeaders,
+    body: JSON.stringify({ participantId: "other" }),
+  });
+  const { token: otherToken } = await otherIssued.json();
+  const pendingRevokedUpload = startPartialJsonPost(positionUrl, {
+    Authorization: "Bearer " + otherToken,
+    "Content-Type": "application/json",
+  });
+  assert.equal((await fetch(tokenUrl, {
+    method: "DELETE",
+    headers: ownerHeaders,
+    body: JSON.stringify({ participantId: "other" }),
+  })).status, 204);
+  pendingRevokedUpload.complete();
+  assert.equal(await pendingRevokedUpload.response, 401);
+
   const beforeComplete = await (await fetch(resource, {
     headers: { Authorization: "Bearer " + created.ownerToken },
   })).json();
+  const pendingCompletedUpload = startPartialJsonPost(positionUrl, deviceHeaders);
   assert.equal((await fetch(resource, {
     method: "PUT",
     headers: editorHeaders,
     body: JSON.stringify({ event: { ...beforeComplete.event, status: "completed" }, revision: beforeComplete.revision }),
   })).status, 200);
+  pendingCompletedUpload.complete();
+  assert.equal(await pendingCompletedUpload.response, 409);
   assert.equal((await fetch(positionUrl, {
     method: "POST",
     headers: deviceHeaders,

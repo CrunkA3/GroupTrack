@@ -36,7 +36,7 @@ Die Ankunftszeiten sind Schätzungen anhand der Luftlinie und des angegebenen Te
 
 ## Garmin Connect IQ Data Field
 
-Das Connect-IQ-Projekt für die Garmin fēnix 6X Pro liegt in `connectiq/GroupTrackDataField`. Es nutzt die Positionsdaten der laufenden Aktivität und sendet sie über Garmin Connect Mobile an den Garmin-Positionsendpunkt. Im GroupTrack-Freigabedialog den Token für die gewünschte Person erstellen und Serveradresse sowie Token in den Connect-IQ-Einstellungen des Data Fields eintragen. Im Uhrenprofil **Trail Run** das Data Field als Datenfeld hinzufügen. Updates werden nur bei einem Live-Event angenommen; beendete Events lehnen neue Positionen ab.
+Das Connect-IQ-Projekt für die Garmin fēnix 8 47mm liegt in `connectiq/GroupTrackDataField` und benötigt API 5.0 für Netzwerkzugriff im Vordergrund. Es nutzt die Positionsdaten der laufenden Aktivität und sendet sie über Garmin Connect Mobile an den Garmin-Positionsendpunkt. Im GroupTrack-Freigabedialog den Token für die gewünschte Person erstellen und Serveradresse sowie Token in den Connect-IQ-Einstellungen des Data Fields eintragen. Im Uhrenprofil **Trail Run** das Data Field als Datenfeld hinzufügen. Updates werden nur während einer aktiven Aufzeichnung und bei einem Live-Event angenommen; beendete Events lehnen neue Positionen ab.
 
 Zum Bauen und Installieren sind Garmin Connect IQ SDK und ein Garmin-Entwicklerschlüssel nötig. Das SDK ist nicht Teil dieses Repositories.
 

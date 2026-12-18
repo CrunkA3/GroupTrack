@@ -43,6 +43,7 @@ let mapMode = null;
 let pendingPoiCoordinates = null;
 let pendingPoiEventId = null;
 let pendingPositionEventId = null;
+let garminTokenRequestGeneration = 0;
 let toastTimeout;
 let positionWatchId = null;
 const syncTimers = new Map();
@@ -207,6 +208,7 @@ function makeSharedLink(id, mode, token) {
 }
 
 function showShareDialog(sharing) {
+  garminTokenRequestGeneration += 1;
   $("#viewer-link").value = makeSharedLink(sharing.id, "view", sharing.viewerToken);
   $("#editor-link").value = makeSharedLink(sharing.id, "edit", sharing.editorToken);
   const participantSelect = $("#garmin-participant");
@@ -232,6 +234,11 @@ async function updateGarminToken(method) {
     notify("Teile zuerst das Event und wähle eine teilnehmende Person aus.");
     return;
   }
+  const requestGeneration = ++garminTokenRequestGeneration;
+  const isCurrentRequest = () => requestGeneration === garminTokenRequestGeneration
+    && activeEvent()?.id === event.id
+    && activeEvent()?.sharing?.id === sharing.id
+    && $("#garmin-participant").value === participantId;
   try {
     const response = await fetch(`/api/shared-events/${encodeURIComponent(sharing.id)}/garmin-token`, {
       method,
@@ -241,20 +248,24 @@ async function updateGarminToken(method) {
       },
       body: JSON.stringify({ participantId }),
     });
+    if (!isCurrentRequest()) return;
     if (response.status === 404 && method === "DELETE") {
       notify("Für diese Person ist kein Garmin-Token aktiv.");
       return;
     }
     if (!response.ok) {
       const result = await response.json();
+      if (!isCurrentRequest()) return;
       throw new Error(result.error ?? "Garmin-Zugriff konnte nicht geändert werden.");
     }
-    $("#garmin-token").value = method === "POST" ? (await response.json()).token : "";
+    const result = method === "POST" ? await response.json() : null;
+    if (!isCurrentRequest()) return;
+    $("#garmin-token").value = result?.token ?? "";
     notify(method === "POST"
       ? "Garmin-Token erstellt. Kopiere ihn jetzt in die Connect-IQ-Einstellungen."
       : "Garmin-Token widerrufen.");
   } catch (error) {
-    notify(`Garmin-Zugriff fehlgeschlagen: ${error.message}`);
+    if (isCurrentRequest()) notify(`Garmin-Zugriff fehlgeschlagen: ${error.message}`);
   }
 }
 
@@ -944,6 +955,10 @@ $("#export-event").addEventListener("click", exportEvent);
 $("#share-event").addEventListener("click", shareEvent);
 $("#create-garmin-token").addEventListener("click", () => updateGarminToken("POST"));
 $("#revoke-garmin-token").addEventListener("click", () => updateGarminToken("DELETE"));
+$("#garmin-participant").addEventListener("change", () => {
+  garminTokenRequestGeneration += 1;
+  $("#garmin-token").value = "";
+});
 $("#revoke-share").addEventListener("click", async () => {
   const event = activeEvent();
   if (!event.sharing || event.sharing.role !== "owner" || !window.confirm("Alle bisherigen Freigabelinks für dieses Event deaktivieren?")) return;

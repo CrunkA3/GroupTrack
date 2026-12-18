@@ -4,9 +4,9 @@
       type="datafield"
       name="@Strings.AppName"
       entry="GroupTrackApp"
-      minApiLevel="3.1.0">
+      minApiLevel="5.0.0">
     <iq:products>
-      <iq:product id="fenix6xpro"/>
+      <iq:product id="fenix847mm"/>
     </iq:products>
     <iq:permissions>
       <iq:uses-permission id="Communications"/>

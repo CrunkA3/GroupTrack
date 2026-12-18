@@ -15,7 +15,15 @@ class GroupTrackField extends WatchUi.SimpleDataField {
     }
 
     function compute(info as Activity.Info) as String {
-        if (info == null || info.currentLocation == null) {
+        if (info == null) {
+            return "GPS...";
+        }
+
+        if (info.timerState != Activity.TIMER_STATE_ON) {
+            return "GT paused";
+        }
+
+        if (info.currentLocation == null) {
             return "GPS...";
         }
 
@@ -38,7 +46,7 @@ class GroupTrackField extends WatchUi.SimpleDataField {
         return _lastRequestSucceeded ? "GT OK" : "GT live";
     }
 
-    private function sendPosition(endpoint as String, token as String, longitude as Number, latitude as Number) as Void {
+    private function sendPosition(endpoint as String, token as String, longitude as Double, latitude as Double) as Void {
         try {
             Communications.makeWebRequest(
                 endpoint,

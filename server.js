@@ -285,14 +285,29 @@ async function handleApi(request, response, pathname) {
       return;
     }
     const body = await readJsonBody(request);
+    const currentRecord = sharedEvents.get(garminMatch[1]);
+    if (!currentRecord) {
+      sendJson(response, 404, { error: "Event nicht gefunden." });
+      return;
+    }
+    const currentTokenHash = currentRecord.garminTokenHashes?.[device[0]];
+    if (currentRecord !== record || !currentTokenHash
+      || !timingSafeEqual(Buffer.from(tokenHash, "hex"), Buffer.from(currentTokenHash, "hex"))) {
+      sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });
+      return;
+    }
+    if (currentRecord.event.status !== "live") {
+      sendJson(response, 409, { error: "Das Event ist nicht live." });
+      return;
+    }
     const coordinate = [body?.longitude, body?.latitude];
     if (!coordinate.every((value) => typeof value === "number") || !isCoordinate(coordinate)) {
       sendJson(response, 400, { error: "Ungültige GPS-Koordinaten." });
       return;
     }
-    const participant = record.event.participants.find((person) => person.id === device[0]);
+    const participant = currentRecord.event.participants.find((person) => person.id === device[0]);
     if (!participant) {
-      delete record.garminTokenHashes[device[0]];
+      delete currentRecord.garminTokenHashes[device[0]];
       await saveSharedEvents();
       sendJson(response, 404, { error: "Teilnehmende Person nicht gefunden." });
       return;
@@ -306,7 +321,7 @@ async function handleApi(request, response, pathname) {
     garminUpdateRequests.set(updateKey, now);
     const previousPosition = participant.position;
     const previousTrack = participant.track ? [...participant.track] : null;
-    const previousRevision = record.revision;
+    const previousRevision = currentRecord.revision;
     participant.position = coordinate;
     participant.track ??= [];
     const lastPosition = participant.track.at(-1);
@@ -314,15 +329,15 @@ async function handleApi(request, response, pathname) {
       participant.track.push(coordinate);
       if (participant.track.length > 10_000) participant.track = participant.track.slice(-10_000);
     }
-    record.revision += 1;
-    const revision = record.revision;
+    currentRecord.revision += 1;
+    const revision = currentRecord.revision;
     try {
       await saveSharedEvents();
     } catch {
       participant.position = previousPosition;
       if (previousTrack) participant.track = previousTrack;
       else delete participant.track;
-      record.revision = previousRevision;
+      currentRecord.revision = previousRevision;
       throw Object.assign(new Error("Garmin-Position konnte nicht gespeichert werden."), { status: 500 });
     }
     sendJson(response, 200, { revision });
