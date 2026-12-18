@@ -425,7 +425,7 @@ function addLayers() {
         "hillshade-exaggeration": 0.42,
       },
     });
-    map.setTerrain({ source: "grouptrack-terrain", exaggeration: 1.25 });
+    map.setTerrain({ source: "grouptrack-terrain", exaggeration: 2 });
   }
   if (!map.getSource("planned-route")) {
     map.addSource("planned-route", { type: "geojson", data: emptyFeatureCollection() });
@@ -563,7 +563,7 @@ function focusEvent(event) {
     (current, coordinate) => current.extend(coordinate),
     new maplibregl.LngLatBounds(coordinates[0], coordinates[0]),
   );
-  map.fitBounds(bounds, { padding: 85, maxZoom: 14, duration: 600, pitch: 45 });
+  map.fitBounds(bounds, { padding: 85, maxZoom: 14, duration: 600, pitch: 60 });
 }
 
 function setMapMode(mode) {
@@ -1032,7 +1032,7 @@ $("#flyover-button").addEventListener("click", flyover);
 $("#terrain-button").addEventListener("click", () => {
   terrainEnabled = !terrainEnabled;
   if (terrainEnabled) {
-    map.setTerrain({ source: "grouptrack-terrain", exaggeration: 1.25 });
+    map.setTerrain({ source: "grouptrack-terrain", exaggeration: 2 });
   } else {
     map.setTerrain(null);
   }
