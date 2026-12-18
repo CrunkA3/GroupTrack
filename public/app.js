@@ -209,7 +209,53 @@ function makeSharedLink(id, mode, token) {
 function showShareDialog(sharing) {
   $("#viewer-link").value = makeSharedLink(sharing.id, "view", sharing.viewerToken);
   $("#editor-link").value = makeSharedLink(sharing.id, "edit", sharing.editorToken);
+  const participantSelect = $("#garmin-participant");
+  participantSelect.replaceChildren(...activeEvent().participants.map((participant) => {
+    const option = document.createElement("option");
+    option.value = participant.id;
+    option.textContent = participant.name;
+    return option;
+  }));
+  participantSelect.disabled = participantSelect.options.length === 0;
+  $("#create-garmin-token").disabled = participantSelect.disabled;
+  $("#revoke-garmin-token").disabled = participantSelect.disabled;
+  $("#garmin-endpoint").value = `${location.origin}/api/shared-events/${encodeURIComponent(sharing.id)}/garmin-position`;
+  $("#garmin-token").value = "";
   elements.shareDialog.showModal();
+}
+
+async function updateGarminToken(method) {
+  const event = activeEvent();
+  const sharing = event?.sharing;
+  const participantId = $("#garmin-participant").value;
+  if (sharing?.role !== "owner" || !participantId) {
+    notify("Teile zuerst das Event und wähle eine teilnehmende Person aus.");
+    return;
+  }
+  try {
+    const response = await fetch(`/api/shared-events/${encodeURIComponent(sharing.id)}/garmin-token`, {
+      method,
+      headers: {
+        Authorization: "Bearer " + (sharing.ownerToken ?? sharing.token),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ participantId }),
+    });
+    if (response.status === 404 && method === "DELETE") {
+      notify("Für diese Person ist kein Garmin-Token aktiv.");
+      return;
+    }
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.error ?? "Garmin-Zugriff konnte nicht geändert werden.");
+    }
+    $("#garmin-token").value = method === "POST" ? (await response.json()).token : "";
+    notify(method === "POST"
+      ? "Garmin-Token erstellt. Kopiere ihn jetzt in die Connect-IQ-Einstellungen."
+      : "Garmin-Token widerrufen.");
+  } catch (error) {
+    notify(`Garmin-Zugriff fehlgeschlagen: ${error.message}`);
+  }
 }
 
 async function shareEvent() {
@@ -896,6 +942,8 @@ $("#location-button").addEventListener("click", toggleLocationTracking);
 $("#flyover-button").addEventListener("click", flyover);
 $("#export-event").addEventListener("click", exportEvent);
 $("#share-event").addEventListener("click", shareEvent);
+$("#create-garmin-token").addEventListener("click", () => updateGarminToken("POST"));
+$("#revoke-garmin-token").addEventListener("click", () => updateGarminToken("DELETE"));
 $("#revoke-share").addEventListener("click", async () => {
   const event = activeEvent();
   if (!event.sharing || event.sharing.role !== "owner" || !window.confirm("Alle bisherigen Freigabelinks für dieses Event deaktivieren?")) return;
@@ -923,7 +971,7 @@ document.querySelectorAll(".copy-link").forEach((button) => {
       input.select();
       document.execCommand("copy");
     }
-    notify("Link in die Zwischenablage kopiert.");
+    notify("In die Zwischenablage kopiert.");
   });
 });
 $("#toggle-event-status").addEventListener("click", () => {

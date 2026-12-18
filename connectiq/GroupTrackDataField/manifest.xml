@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
+  <iq:application id="d61b2c2e-6a53-4f3d-b8bd-9ab02c5760ea"
+      type="datafield"
+      name="@Strings.AppName"
+      entry="GroupTrackApp"
+      minApiLevel="3.1.0">
+    <iq:products>
+      <iq:product id="fenix6xpro"/>
+    </iq:products>
+    <iq:permissions>
+      <iq:uses-permission id="Communications"/>
+      <iq:uses-permission id="Positioning"/>
+    </iq:permissions>
+    <iq:languages>
+      <iq:language>eng</iq:language>
+    </iq:languages>
+  </iq:application>
+</iq:manifest>

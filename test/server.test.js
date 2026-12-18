@@ -127,6 +127,104 @@ test("shared events enforce viewer/editor access, revisions, and disk persistenc
   assert.equal((await fetch(resource, { headers: viewHeaders })).status, 404);
 });
 
+test("Garmin tokens are owner-managed and can only append live positions for one participant", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const event = {
+    name: "Trailrun",
+    status: "live",
+    route: [],
+    pois: [],
+    participants: [
+      { id: "runner", name: "Alex", color: "#6178e5", paceKmh: 8, position: null, track: [] },
+      { id: "other", name: "Sam", color: "#6178e5", paceKmh: 8, position: null, track: [] },
+    ],
+  };
+  const created = await (await fetch(`${running.url}/api/shared-events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event }),
+  })).json();
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const tokenUrl = `${resource}/garmin-token`;
+  const positionUrl = `${resource}/garmin-position`;
+  const ownerHeaders = { Authorization: "Bearer " + created.ownerToken, "Content-Type": "application/json" };
+  const editorHeaders = { Authorization: "Bearer " + created.editorToken, "Content-Type": "application/json" };
+  assert.equal((await fetch(tokenUrl, {
+    method: "POST",
+    headers: editorHeaders,
+    body: JSON.stringify({ participantId: "runner" }),
+  })).status, 403);
+  assert.equal((await fetch(tokenUrl, {
+    method: "POST",
+    headers: ownerHeaders,
+    body: JSON.stringify({ participantId: "missing" }),
+  })).status, 400);
+
+  const issued = await fetch(tokenUrl, {
+    method: "POST",
+    headers: ownerHeaders,
+    body: JSON.stringify({ participantId: "runner" }),
+  });
+  assert.equal(issued.status, 201);
+  const { token } = await issued.json();
+  assert.match(token, /^[a-f0-9]{64}$/);
+  const savedRecords = await readFile(join(dataDirectory, "shared-events.json"), "utf8");
+  assert.equal(savedRecords.includes(token), false);
+
+  const deviceHeaders = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  assert.equal((await fetch(resource, { headers: { Authorization: "Bearer " + token } })).status, 401);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST",
+    headers: deviceHeaders,
+    body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  })).status, 200);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST",
+    headers: deviceHeaders,
+    body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  })).status, 429);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST",
+    headers: deviceHeaders,
+    body: JSON.stringify({ longitude: 181, latitude: 47.3 }),
+  })).status, 400);
+  const beforeComplete = await (await fetch(resource, {
+    headers: { Authorization: "Bearer " + created.ownerToken },
+  })).json();
+  assert.equal((await fetch(resource, {
+    method: "PUT",
+    headers: editorHeaders,
+    body: JSON.stringify({ event: { ...beforeComplete.event, status: "completed" }, revision: beforeComplete.revision }),
+  })).status, 200);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST",
+    headers: deviceHeaders,
+    body: JSON.stringify({ longitude: 8.6, latitude: 47.4 }),
+  })).status, 409);
+  const updated = await (await fetch(resource, {
+    headers: { Authorization: "Bearer " + created.viewerToken },
+  })).json();
+  assert.deepEqual(updated.event.participants[0].position, [8.5, 47.3]);
+  assert.deepEqual(updated.event.participants[0].track, [[8.5, 47.3]]);
+  assert.equal(updated.event.participants[1].position, null);
+
+  assert.equal((await fetch(tokenUrl, {
+    method: "DELETE",
+    headers: ownerHeaders,
+    body: JSON.stringify({ participantId: "runner" }),
+  })).status, 204);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST",
+    headers: deviceHeaders,
+    body: JSON.stringify({ longitude: 8.6, latitude: 47.4 }),
+  })).status, 401);
+});
+
 test("overlapping writes acknowledge their own revisions", async (t) => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
   const running = await startServer(await findFreePort(), dataDirectory);

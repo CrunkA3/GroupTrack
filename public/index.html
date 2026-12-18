@@ -123,6 +123,21 @@
         <label for="editor-link">Link zum Mitverfolgen</label>
         <div class="share-link-row"><input id="editor-link" readonly><button class="secondary-button copy-link" data-copy="editor-link" type="button">Kopieren</button></div>
         <p class="dialog-note">Der Ansichtslink ist nur lesbar. Wer den Mitverfolgen-Link besitzt, kann Positionen und Eventdaten bearbeiten. Sende Links nur an Personen, denen du vertraust.</p>
+        <section class="garmin-setup">
+          <div class="section-label"><span>GARMIN DATA FIELD</span></div>
+          <p>Erstellt einen eigenen Standort-Zugriffsschlüssel für eine Person. Im Connect-IQ Data Field als Serveradresse und Token eintragen.</p>
+          <label for="garmin-participant">Teilnehmende Person</label>
+          <select id="garmin-participant"></select>
+          <div class="dialog-actions">
+            <button class="secondary-button" id="create-garmin-token" type="button">Zugriffsschlüssel erstellen</button>
+            <button class="danger-button" id="revoke-garmin-token" type="button">Widerrufen</button>
+          </div>
+          <label for="garmin-endpoint">Serveradresse</label>
+          <div class="share-link-row"><input id="garmin-endpoint" readonly><button class="secondary-button copy-link" data-copy="garmin-endpoint" type="button">Kopieren</button></div>
+          <label for="garmin-token">Geheimer Token</label>
+          <div class="share-link-row"><input id="garmin-token" readonly autocomplete="off"><button class="secondary-button copy-link" data-copy="garmin-token" type="button">Kopieren</button></div>
+          <p class="dialog-note">Der Token wird nur einmal angezeigt. Er erlaubt ausschließlich Positionsupdates für diese Person. Bei Verlust hier einen neuen erstellen; dadurch wird der alte ungültig.</p>
+        </section>
         <div class="dialog-actions"><button class="danger-button" id="revoke-share" type="button">Freigabe beenden</button><button type="button" class="secondary-button" value="cancel">Fertig</button></div>
       </form>
     </dialog>
