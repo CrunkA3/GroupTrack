@@ -41,6 +41,18 @@ function isValidHash(value) {
   return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
 }
 
+function normalizeGarminTokenHashes(tokenHashes) {
+  const normalized = Object.create(null);
+  if (tokenHashes && typeof tokenHashes === "object") {
+    for (const [participantId, tokenHash] of Object.entries(tokenHashes)) {
+      if (typeof participantId === "string" && isValidHash(tokenHash)) {
+        normalized[participantId] = tokenHash;
+      }
+    }
+  }
+  return normalized;
+}
+
 function sanitizeEvent(event) {
   if (!event || typeof event.name !== "string"
     || !Array.isArray(event.route) || !Array.isArray(event.pois) || !Array.isArray(event.participants)) {
@@ -87,9 +99,7 @@ async function loadSharedEvents() {
           viewHash: record.viewHash,
           editHash: record.editHash,
           ...(record.ownerHash ? { ownerHash: record.ownerHash } : {}),
-          garminTokenHashes: Object.fromEntries(Object.entries(record.garminTokenHashes ?? {})
-            .filter(([participantId, tokenHash]) => typeof participantId === "string"
-              && isValidHash(tokenHash))),
+          garminTokenHashes: normalizeGarminTokenHashes(record.garminTokenHashes),
           revision: record.revision,
         });
       } catch {
@@ -194,7 +204,7 @@ async function handleApi(request, response, pathname) {
       viewHash: hashToken(viewerToken),
       editHash: hashToken(editorToken),
       ownerHash: hashToken(ownerToken),
-      garminTokenHashes: {},
+      garminTokenHashes: Object.create(null),
       revision: 1,
     };
     sharedEvents.set(id, record);
@@ -215,6 +225,7 @@ async function handleApi(request, response, pathname) {
       sendJson(response, 404, { error: "Event nicht gefunden." });
       return;
     }
+    record.garminTokenHashes = normalizeGarminTokenHashes(record.garminTokenHashes);
     if (garminMatch[2] === "token") {
       if (request.method !== "POST" && request.method !== "DELETE") {
         response.writeHead(405, { Allow: "POST, DELETE" }).end();
@@ -252,7 +263,6 @@ async function handleApi(request, response, pathname) {
         return;
       }
       const token = randomBytes(32).toString("hex");
-      record.garminTokenHashes ??= {};
       record.garminTokenHashes[participantId] = hashToken(token);
       try {
         await saveSharedEvents();
@@ -290,7 +300,8 @@ async function handleApi(request, response, pathname) {
       sendJson(response, 404, { error: "Event nicht gefunden." });
       return;
     }
-    const currentTokenHash = currentRecord.garminTokenHashes?.[device[0]];
+    currentRecord.garminTokenHashes = normalizeGarminTokenHashes(currentRecord.garminTokenHashes);
+    const currentTokenHash = currentRecord.garminTokenHashes[device[0]];
     if (currentRecord !== record || !currentTokenHash
       || !timingSafeEqual(Buffer.from(tokenHash, "hex"), Buffer.from(currentTokenHash, "hex"))) {
       sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });

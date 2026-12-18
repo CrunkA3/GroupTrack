@@ -158,6 +158,7 @@ test("Garmin tokens are owner-managed and can only append live positions for one
     participants: [
       { id: "runner", name: "Alex", color: "#6178e5", paceKmh: 8, position: null, track: [] },
       { id: "other", name: "Sam", color: "#6178e5", paceKmh: 8, position: null, track: [] },
+      { id: "__proto__", name: "Pat", color: "#6178e5", paceKmh: 8, position: null, track: [] },
     ],
   };
   const created = await (await fetch(`${running.url}/api/shared-events`, {
@@ -194,6 +195,18 @@ test("Garmin tokens are owner-managed and can only append live positions for one
 
   const deviceHeaders = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
   assert.equal((await fetch(resource, { headers: { Authorization: "Bearer " + token } })).status, 401);
+  const prototypeParticipantTokenResponse = await fetch(tokenUrl, {
+    method: "POST",
+    headers: ownerHeaders,
+    body: JSON.stringify({ participantId: "__proto__" }),
+  });
+  assert.equal(prototypeParticipantTokenResponse.status, 201);
+  const { token: prototypeParticipantToken } = await prototypeParticipantTokenResponse.json();
+  assert.equal((await fetch(positionUrl, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + prototypeParticipantToken, "Content-Type": "application/json" },
+    body: JSON.stringify({ longitude: 8.7, latitude: 47.5 }),
+  })).status, 200);
   assert.equal((await fetch(positionUrl, {
     method: "POST",
     headers: deviceHeaders,
@@ -250,6 +263,7 @@ test("Garmin tokens are owner-managed and can only append live positions for one
   assert.deepEqual(updated.event.participants[0].position, [8.5, 47.3]);
   assert.deepEqual(updated.event.participants[0].track, [[8.5, 47.3]]);
   assert.equal(updated.event.participants[1].position, null);
+  assert.deepEqual(updated.event.participants[2].position, [8.7, 47.5]);
 
   assert.equal((await fetch(tokenUrl, {
     method: "DELETE",
