@@ -33,6 +33,11 @@ const elements = {
   poiDialog: $("#poi-dialog"),
   positionDialog: $("#position-dialog"),
   shareDialog: $("#share-dialog"),
+  elevationProfile: $("#elevation-profile"),
+  profileChart: $("#profile-chart"),
+  profileStats: $("#profile-stats"),
+  profileTitle: $("#profile-title"),
+  terrainButton: $("#terrain-button"),
 };
 let events = loadEvents();
 let activeEventId = events[0]?.id;
@@ -46,6 +51,9 @@ let pendingPositionEventId = null;
 let garminTokenRequestGeneration = 0;
 let toastTimeout;
 let positionWatchId = null;
+let terrainEnabled = true;
+let elevationProfileTimer;
+const elevationCache = new Map();
 const syncTimers = new Map();
 const syncInProgress = new Set();
 const syncRetryDelays = new Map();
@@ -455,6 +463,27 @@ function renderEvents() {
 }
 
 function addLayers() {
+  if (!map.getSource("grouptrack-terrain")) {
+    map.addSource("grouptrack-terrain", {
+      type: "raster-dem",
+      tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      encoding: "terrarium",
+      maxzoom: 15,
+      attribution: "Mapzen Terrain",
+    });
+    map.addLayer({
+      id: "grouptrack-hillshade",
+      type: "hillshade",
+      source: "grouptrack-terrain",
+      paint: {
+        "hillshade-shadow-color": "#4b5d50",
+        "hillshade-highlight-color": "#f4f6ef",
+        "hillshade-exaggeration": 0.42,
+      },
+    });
+    map.setTerrain({ source: "grouptrack-terrain", exaggeration: 2 });
+  }
   if (!map.getSource("planned-route")) {
     map.addSource("planned-route", { type: "geojson", data: emptyFeatureCollection() });
     map.addLayer({
@@ -521,6 +550,7 @@ function renderMap() {
   const event = activeEvent();
   if (!event) return;
   map.getSource("planned-route")?.setData(routeFeature(event.route));
+  scheduleElevationProfile(event.route);
   removeTrackLayers();
 
   for (const participant of event.participants) {
@@ -590,7 +620,7 @@ function focusEvent(event) {
     (current, coordinate) => current.extend(coordinate),
     new maplibregl.LngLatBounds(coordinates[0], coordinates[0]),
   );
-  map.fitBounds(bounds, { padding: 85, maxZoom: 14, duration: 600, pitch: 45 });
+  map.fitBounds(bounds, { padding: 85, maxZoom: 14, duration: 600, pitch: 60 });
 }
 
 function setMapMode(mode) {
@@ -798,6 +828,111 @@ function addPoiAt(coordinate) {
   $("#poi-name").focus();
 }
 
+function scheduleElevationProfile(route) {
+  clearTimeout(elevationProfileTimer);
+  elevationProfileTimer = setTimeout(() => renderElevationProfile(route), 350);
+}
+
+async function renderElevationProfile(route) {
+  const points = limitTrackPoints(route ?? [], 80);
+  if (points.length < 2) {
+    elements.elevationProfile.hidden = true;
+    return;
+  }
+  elements.elevationProfile.hidden = false;
+  elements.profileTitle.textContent = "Geplante Strecke";
+  elements.profileChart.textContent = "Höhendaten werden geladen…";
+
+  try {
+    const elevations = await fetchElevations(points);
+    renderElevationChart(points, elevations);
+  } catch {
+    elements.profileChart.textContent = "Höhenprofil momentan nicht verfügbar.";
+    elements.profileStats.replaceChildren();
+  }
+}
+
+async function fetchElevations(points) {
+  const uncached = [];
+  const uncachedKeys = [];
+  for (const [longitude, latitude] of points) {
+    const key = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
+    if (!elevationCache.has(key)) {
+      uncached.push([longitude, latitude]);
+      uncachedKeys.push(key);
+    }
+  }
+  if (uncached.length) {
+    const latitudes = uncached.map(([, latitude]) => latitude).join(",");
+    const longitudes = uncached.map(([longitude]) => longitude).join(",");
+    const response = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${encodeURIComponent(latitudes)}&longitude=${encodeURIComponent(longitudes)}`);
+    if (!response.ok) throw new Error("Elevation request failed");
+    const result = await response.json();
+    const elevations = Array.isArray(result.elevation) ? result.elevation : [];
+    for (let index = 0; index < uncachedKeys.length; index += 1) {
+      const elevation = Number(elevations[index]);
+      elevationCache.set(uncachedKeys[index], Number.isFinite(elevation) ? elevation : 0);
+    }
+  }
+  return points.map(([longitude, latitude]) => elevationCache.get(`${latitude.toFixed(5)},${longitude.toFixed(5)}`) ?? 0);
+}
+
+function renderElevationChart(points, elevations) {
+  const width = 332;
+  const height = 104;
+  const padding = { top: 8, right: 4, bottom: 18, left: 32 };
+  const chartWidth = width - padding.left - padding.right;
+  const chartHeight = height - padding.top - padding.bottom;
+  const minimum = Math.floor(Math.min(...elevations) / 50) * 50;
+  const maximum = Math.ceil(Math.max(...elevations) / 50) * 50;
+  const range = Math.max(maximum - minimum, 50);
+  const distances = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    distances.push(distances[index - 1] + distanceKm(points[index - 1], points[index]));
+  }
+  const totalDistance = distances.at(-1) ?? 0;
+  const x = (distance) => padding.left + (totalDistance ? distance / totalDistance : 0) * chartWidth;
+  const y = (elevation) => padding.top + (1 - (elevation - minimum) / range) * chartHeight;
+  const line = elevations.map((elevation, index) => `${index === 0 ? "M" : "L"} ${x(distances[index]).toFixed(1)} ${y(elevation).toFixed(1)}`).join(" ");
+  const area = `${line} L ${x(totalDistance).toFixed(1)} ${padding.top + chartHeight} L ${padding.left} ${padding.top + chartHeight} Z`;
+
+  const middleElevation = minimum + range / 2;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Höhenprofil: ${Math.round(minimum)} bis ${Math.round(maximum)} Meter`);
+  svg.innerHTML = `
+    <line class="profile-grid" x1="${padding.left}" y1="${y(minimum)}" x2="${width - padding.right}" y2="${y(minimum)}"></line>
+    <line class="profile-grid" x1="${padding.left}" y1="${y(middleElevation)}" x2="${width - padding.right}" y2="${y(middleElevation)}"></line>
+    <line class="profile-grid" x1="${padding.left}" y1="${y(maximum)}" x2="${width - padding.right}" y2="${y(maximum)}"></line>
+    <path class="profile-area" d="${area}"></path>
+    <path class="profile-line" d="${line}"></path>
+    <text x="${padding.left}" y="${height - 4}" fill="#87918a" font-size="8">0 km</text>
+    <text x="${width - padding.right}" y="${height - 4}" fill="#87918a" font-size="8" text-anchor="end">${totalDistance.toFixed(1)} km</text>
+    <text x="${padding.left - 5}" y="${y(maximum) + 3}" fill="#87918a" font-size="8" text-anchor="end">${Math.round(maximum)} m</text>
+  `;
+  elements.profileChart.replaceChildren(svg);
+
+  let elevationGain = 0;
+  let elevationLoss = 0;
+  for (let index = 1; index < elevations.length; index += 1) {
+    const difference = elevations[index] - elevations[index - 1];
+    if (difference > 0) elevationGain += difference;
+    if (difference < 0) elevationLoss += -difference;
+  }
+  const stats = [
+    ["Strecke", `${totalDistance.toFixed(1)} km`],
+    ["Aufstieg", `+${Math.round(elevationGain)} m`],
+    ["Abstieg", `-${Math.round(elevationLoss)} m`],
+    ["Hochpunkt", `${Math.round(maximum)} m`],
+  ];
+  elements.profileStats.replaceChildren(...stats.map(([label, value]) => {
+    const item = makeElement("span", "profile-stat");
+    item.append(makeElement("span", "", label), makeElement("strong", "", value));
+    return item;
+  }));
+}
+
 function flyover() {
   const event = activeEvent();
   const allPoints = event.status === "completed"
@@ -951,6 +1086,20 @@ $("#route-mode").addEventListener("click", () => setMapMode("route"));
 $("#poi-mode").addEventListener("click", () => setMapMode("poi"));
 $("#location-button").addEventListener("click", toggleLocationTracking);
 $("#flyover-button").addEventListener("click", flyover);
+$("#terrain-button").addEventListener("click", () => {
+  terrainEnabled = !terrainEnabled;
+  if (terrainEnabled) {
+    map.setTerrain({ source: "grouptrack-terrain", exaggeration: 2 });
+  } else {
+    map.setTerrain(null);
+  }
+  elements.terrainButton.setAttribute("aria-pressed", String(terrainEnabled));
+  elements.terrainButton.classList.toggle("active", terrainEnabled);
+  notify(terrainEnabled ? "3D-Gelände aktiviert." : "3D-Gelände ausgeschaltet.");
+});
+$("#close-elevation-profile").addEventListener("click", () => {
+  elements.elevationProfile.hidden = true;
+});
 $("#export-event").addEventListener("click", exportEvent);
 $("#share-event").addEventListener("click", shareEvent);
 $("#create-garmin-token").addEventListener("click", () => updateGarminToken("POST"));
