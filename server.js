@@ -246,7 +246,8 @@ async function handleApi(request, response, pathname) {
         sendJson(response, 400, { error: "Ungültige teilnehmende Person." });
         return;
       }
-      const previousTokenHash = record.garminTokenHashes?.[participantId];
+      record.garminTokenHashes = Object.assign(Object.create(null), record.garminTokenHashes);
+      const previousTokenHash = record.garminTokenHashes[participantId];
       if (request.method === "DELETE") {
         if (!previousTokenHash) {
           sendJson(response, 404, { error: "Für diese Person ist kein Garmin-Zugriffsschlüssel aktiv." });
