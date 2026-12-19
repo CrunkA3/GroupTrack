@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
-    <iq:application id="168f3f8d-61ca-4c45-84df-8d4e94825118" type="datafield" name="@Strings.AppName" entry="GroupTrackApp" minApiLevel="5.0.0" launcherIcon="">
+    <iq:application id="778042f6-e128-4c5e-a48c-151f1a408338" type="datafield" name="@Strings.AppName" entry="GroupTrackApp" minApiLevel="5.0.0" launcherIcon="@Drawables.LauncherIcon">
         <iq:products>
             <iq:product id="fenix7"/>
             <iq:product id="fenix7pro"/>
