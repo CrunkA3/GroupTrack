@@ -33,6 +33,10 @@ class GroupTrackField extends WatchUi.SimpleDataField {
             return "GT setup";
         }
 
+        if (info.timerState != Activity.TIMER_STATE_ON) {
+            return "GT paused";
+        }
+
         var now = System.getTimer();
         if (!_requestPending || now - _lastRequestAt >= 60000) {
             if (_lastRequestAt == 0 || now - _lastRequestAt >= 30000) {
