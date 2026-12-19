@@ -1,0 +1,8 @@
+<settings>
+  <setting propertyKey="@Properties.endpoint" title="@Strings.EndpointTitle" maxLength="256">
+    <settingConfig type="alphaNumeric"/>
+  </setting>
+  <setting propertyKey="@Properties.token" title="@Strings.TokenTitle" maxLength="64">
+    <settingConfig type="alphaNumeric"/>
+  </setting>
+</settings>
