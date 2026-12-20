@@ -1,4 +1,0 @@
-<properties>
-  <property id="endpoint" type="string"/>
-  <property id="token" type="string"/>
-</properties>
