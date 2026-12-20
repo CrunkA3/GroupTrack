@@ -857,8 +857,16 @@ async function savePersonFromForm() {
   const color = safeColor($("#person-color").value);
   const locationChoice = $("#person-location").value;
   const oldPerson = people.find((person) => person.id === $("#person-select").value);
+  const createPersonId = () => {
+    if (crypto.randomUUID) return `participant-${crypto.randomUUID()}`;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `participant-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  };
   const person = {
-    id: oldPerson?.id ?? `participant-${crypto.randomUUID()}`,
+    id: oldPerson?.id ?? createPersonId(),
     name, color, paceKmh,
     ...(oldPerson?.ownerToken ? { ownerToken: oldPerson.ownerToken } : {}),
   };
