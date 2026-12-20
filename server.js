@@ -85,7 +85,8 @@ function eventPeople(event, previous = [], credentials = {}) {
 
 function sanitizeEvent(event) {
   if (!event || typeof event.name !== "string"
-    || !Array.isArray(event.route) || !Array.isArray(event.pois) || !Array.isArray(event.participants)) {
+    || !Array.isArray(event.route) || !Array.isArray(event.pois) || !Array.isArray(event.participants)
+    || event.participants.length > 100) {
     throw new Error("Ungültiges Event.");
   }
   if (event.participants.length > 100) {
