@@ -149,7 +149,7 @@ async function loadPeople() {
       }
     }
   } catch (error) {
-    if (error.code !== "ENOENT") console.error("Personenzugänge konnten nicht geladen werden.");
+    if (error.code !== "ENOENT") throw error;
   }
 }
 
