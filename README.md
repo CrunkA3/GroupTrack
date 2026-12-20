@@ -13,6 +13,15 @@ npm start
 
 Danach [http://localhost:3000](http://localhost:3000) öffnen. Für die Karte und 3D-Gebäude wird eine Internetverbindung benötigt. Browser-GPS ist auf `localhost` oder über HTTPS verfügbar.
 
+## Docker
+
+```sh
+docker build -t grouptrack .
+docker run --name grouptrack -p 3000:3000 -v grouptrack-data:/app/data grouptrack
+```
+
+Die Eventdaten bleiben im Docker-Volume `grouptrack-data` erhalten. Für den Betrieb im Internet HTTPS über einen Reverse Proxy bereitstellen.
+
 ## Funktionen
 
 - Interaktive, geneigte 3D-Karte mit geplanter Strecke, gelaufenen Tracks, Personen und POIs.
