@@ -827,9 +827,9 @@ function populatePersonSelect(selectedId = "") {
 }
 
 function selectPerson() {
-  const id = $("#person-select").value;
-  const person = events.find((event) => event.id === personDialogEventId)?.participants.find((item) => item.id === id)
-    ?? people.find((item) => item.id === id);
+  const selectedId = $("#person-select").value;
+  const person = events.find((item) => item.id === personDialogEventId)?.participants
+    .find((item) => item.id === selectedId) ?? people.find((item) => item.id === selectedId);
   $("#person-name").value = person?.name ?? "";
   $("#person-pace").value = person?.paceKmh ?? 8;
   $("#person-color").value = person?.color ?? "#6178e5";
@@ -880,7 +880,7 @@ async function savePersonFromForm() {
     coordinate = map?.getCenter().toArray() ?? DEFAULT_CENTER;
   }
   if (!elements.participantDialog.open || personDialogEventId !== targetEvent.id) return null;
-  if (!events.includes(targetEvent)) throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut versuchen.");
+  if (!events.includes(targetEvent)) throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut speichern.");
   const updatedPeople = [...people.filter((item) => item.id !== person.id), person];
   localStorage.setItem(PEOPLE_STORAGE_KEY, JSON.stringify(updatedPeople));
   people = updatedPeople;
