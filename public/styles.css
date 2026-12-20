@@ -119,6 +119,8 @@ button { cursor: pointer; }
 .dialog-heading h2 { margin: 5px 0 0; font: 700 20px "Avenir Next", Avenir, sans-serif; letter-spacing: -.5px; }
 .dialog-close { font-size: 20px; }
 .app-dialog label { margin-top: 3px; color: #46564b; font-size: 11px; font-weight: 700; }
+.app-dialog .checkbox-row { display: flex; align-items: center; gap: 8px; }
+.app-dialog .checkbox-row input[type="checkbox"] { width: auto; min-height: auto; }
 .app-dialog input:not([type="color"]), .app-dialog select { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid #dfe5de; border-radius: 8px; background: #fff; color: #17241d; font-size: 12px; }
 .app-dialog input[type="color"] { width: 100%; height: 42px; padding: 4px 7px; border: 1px solid #dfe5de; border-radius: 8px; background: #fff; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

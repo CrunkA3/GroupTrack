@@ -90,12 +90,13 @@
       <form method="dialog" id="participant-form">
         <div class="dialog-heading"><div><span class="eyebrow">PERSONEN</span><h2 id="participant-dialog-title">Person hinzufügen</h2></div><button type="button" class="icon-button dialog-close" value="cancel" aria-label="Schließen">×</button></div>
         <label for="person-select">Gespeicherte Person</label><select id="person-select"><option value="">Neue Person</option></select>
+        <label class="checkbox-row"><input id="person-garmin-consent" type="checkbox"> Garmin-Positionen dieser Person in diesem Event teilen</label>
         <label for="person-name">Name</label><input id="person-name" name="name" required maxlength="48" autocomplete="name" placeholder="z. B. Alex">
         <div class="form-row"><div><label for="person-pace">Tempo (km/h)</label><input id="person-pace" name="pace" type="number" min="0.5" max="40" step="0.1" value="8" required></div><div><label for="person-color">Farbe</label><input id="person-color" name="color" type="color" value="#6178e5"></div></div>
         <label for="person-location">Position</label><select id="person-location" name="location"><option value="none">Noch keine Position</option><option value="map">Kartenmittelpunkt setzen</option><option value="gps">Mein aktueller Standort (GPS)</option></select>
         <section class="garmin-setup">
           <div class="section-label"><span>DAUERHAFTER GARMIN-ZUGANG</span></div>
-          <p>Der Token gilt für alle freigegebenen Live-Events dieser Person. Beim Erstellen wird die Person gespeichert und dem Event hinzugefügt.</p>
+          <p>Der Token gilt nur für Events, für die die Freigabe von Garmin-Positionen ausdrücklich aktiviert wurde. Beim Erstellen wird die Person gespeichert und dem Event hinzugefügt.</p>
           <div class="dialog-actions"><button class="secondary-button" id="create-person-token" type="button">Token erstellen</button><button class="danger-button" id="revoke-person-token" type="button">Widerrufen</button></div>
           <p id="person-feedback" role="status" aria-live="polite"></p>
           <label for="person-endpoint">Serveradresse</label>
@@ -146,7 +147,7 @@
         <p class="dialog-note">Der Ansichtslink ist nur lesbar. Wer den Mitverfolgen-Link besitzt, kann Positionen und Eventdaten bearbeiten. Sende Links nur an Personen, denen du vertraust.</p>
         <section class="garmin-setup">
           <div class="section-label"><span>GARMIN DATA FIELD</span></div>
-          <p>Erstellt einen eigenen Standort-Zugriffsschlüssel für eine Person. Im Connect-IQ Data Field als Serveradresse und Token eintragen.</p>
+          <p>Erstellt einen eventbezogenen Standort-Zugriffsschlüssel. Damit bestätigst du die Freigabe für diese Person in diesem Event. Für gespeicherte Personen muss die Garmin-Freigabe im Personendialog aktiviert sein. Im Connect-IQ Data Field als Serveradresse und Token eintragen.</p>
           <label for="garmin-participant">Teilnehmende Person</label>
           <select id="garmin-participant"></select>
           <div class="dialog-actions">

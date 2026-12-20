@@ -107,6 +107,10 @@ export function loadEvents(storage = globalThis.localStorage) {
           createdAt: typeof event.createdAt === "string" ? event.createdAt : new Date().toISOString(),
           ...(typeof event.startsAt === "string" ? { startsAt: event.startsAt } : {}),
           ...(typeof event.completedAt === "string" ? { completedAt: event.completedAt } : {}),
+          personConsents: Array.isArray(event.personConsents)
+            ? [...new Set(event.personConsents.filter((id) => typeof id === "string"
+              && event.participants.some((person) => person?.id === id)))]
+            : [],
           route: limitTrackPoints(event.route),
           pois: event.pois.filter((poi) => poi && typeof poi.name === "string" && isCoordinate(poi.coordinates))
             .slice(0, 500)

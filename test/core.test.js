@@ -64,6 +64,15 @@ test("loads a demo when storage is empty and round-trips saved events", () => {
   assert.equal(initial[0].id, "demo-zurich");
   assert.ok(values.has(STORAGE_KEY));
   const events = [createEvent("Gespeichert")];
+  events[0].personConsents = ["participant-id"];
+  events[0].participants = [{
+    id: "participant-id",
+    name: "Alex",
+    color: "#6178e5",
+    paceKmh: 5,
+    position: null,
+    track: [],
+  }];
   saveEvents(events, storage);
   assert.deepEqual(loadEvents(storage), events);
 });
@@ -84,6 +93,7 @@ test("sanitizes stored event data before using it in the app", () => {
     route: [[8.5, 47.3], [181, 47]],
     pois: [{ id: "poi", name: "Versorgung", type: "unknown", coordinates: [8.5, 47.3] }, null],
     participants: [{ id: "person", name: "Alex", color: "red", paceKmh: 100, position: [8.5, 47.3], track: [[8.5, 47.3], [181, 47]] }],
+    personConsents: ["person", "removed"],
   }];
   const storage = {
     getItem: () => JSON.stringify(saved),
@@ -97,6 +107,7 @@ test("sanitizes stored event data before using it in the app", () => {
   assert.equal(event.participants[0].color, "#6178e5");
   assert.equal(event.participants[0].paceKmh, 40);
   assert.deepEqual(event.participants[0].track, [[8.5, 47.3]]);
+  assert.deepEqual(event.personConsents, ["person"]);
 });
 
 test("preserves only well-formed local share credentials", () => {
