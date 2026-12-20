@@ -827,12 +827,15 @@ function populatePersonSelect(selectedId = "") {
 }
 
 function selectPerson() {
-  const person = people.find((item) => item.id === $("#person-select").value);
+  const id = $("#person-select").value;
+  const person = events.find((event) => event.id === personDialogEventId)?.participants.find((item) => item.id === id)
+    ?? people.find((item) => item.id === id);
   $("#person-name").value = person?.name ?? "";
   $("#person-pace").value = person?.paceKmh ?? 8;
   $("#person-color").value = person?.color ?? "#6178e5";
   $("#person-location").value = "none";
   $("#person-token").value = "";
+  $("#person-feedback").textContent = "";
 }
 
 function openPersonDialog(id = "") {
@@ -877,6 +880,7 @@ async function savePersonFromForm() {
     coordinate = map?.getCenter().toArray() ?? DEFAULT_CENTER;
   }
   if (!elements.participantDialog.open || personDialogEventId !== targetEvent.id) return null;
+  if (!events.includes(targetEvent)) throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut versuchen.");
   const updatedPeople = [...people.filter((item) => item.id !== person.id), person];
   localStorage.setItem(PEOPLE_STORAGE_KEY, JSON.stringify(updatedPeople));
   people = updatedPeople;
@@ -901,6 +905,7 @@ async function updatePersonToken(method) {
   $("#create-person-token").disabled = true;
   $("#revoke-person-token").disabled = true;
   $("#person-select").disabled = true;
+  $("#person-feedback").textContent = "";
   try {
     const person = method === "DELETE"
       ? people.find((item) => item.id === $("#person-select").value)
@@ -935,9 +940,9 @@ async function updatePersonToken(method) {
     if (elements.participantDialog.open && $("#person-select").value === person.id) {
       $("#person-token").value = result?.token ?? "";
     }
-    notify(method === "POST" ? "Token erstellt. Kopiere ihn jetzt." : "Token widerrufen.");
+    $("#person-feedback").textContent = method === "POST" ? "Token erstellt. Kopiere ihn jetzt." : "Token widerrufen.";
   } catch (error) {
-    notify(`Personenzugang: ${error.message}`);
+    $("#person-feedback").textContent = `Personenzugang: ${error.message}`;
   } finally {
     personDialogBusy = false;
     $("#create-person-token").disabled = false;
@@ -1202,7 +1207,7 @@ $("#participant-form").addEventListener("submit", async (event) => {
   try {
     if (await savePersonFromForm()) elements.participantDialog.close();
   } catch (error) {
-    notify(`Person konnte nicht gespeichert werden: ${error.message}`);
+    $("#person-feedback").textContent = `Person konnte nicht gespeichert werden: ${error.message}`;
   } finally {
     personDialogBusy = false;
   }

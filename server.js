@@ -16,10 +16,12 @@ const host = process.env.HOST ?? "127.0.0.1";
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_SHARED_EVENTS = 1_000;
 const CREATE_LIMIT = 10;
+const PERSON_CREATE_LIMIT = 100;
 const CREATE_WINDOW_MS = 60 * 60 * 1000;
 const sharedEvents = new Map();
 const people = new Map();
 const createRequests = new Map();
+const personCreateRequests = new Map();
 const garminUpdateRequests = new Map();
 let persistence = Promise.resolve();
 const contentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org https://s3.amazonaws.com; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org https://s3.amazonaws.com https://api.open-meteo.com; worker-src 'self' blob:";
@@ -61,7 +63,7 @@ function validPersonId(id) {
 
 function authorizedPerson(id, token) {
   const person = people.get(id);
-  return person && /^[a-f0-9]{64}$/i.test(token ?? "")
+  return person && typeof token === "string" && /^[a-f0-9]{64}$/i.test(token)
     && timingSafeEqual(Buffer.from(hashToken(token), "hex"), Buffer.from(person.ownerHash, "hex"));
 }
 
@@ -72,10 +74,11 @@ function eventPeople(event, previous = [], credentials = {}) {
   const ids = new Set(event.participants.map((person) => person.id));
   const linked = new Set(previous.filter((id) => ids.has(id) && people.has(id)));
   for (const [id, token] of Object.entries(credentials)) {
-    if (!ids.has(id) || !authorizedPerson(id, token)) {
+    if (!ids.has(id) || typeof token !== "string" || !/^[a-f0-9]{64}$/i.test(token)
+      || (people.has(id) && !authorizedPerson(id, token))) {
       throw Object.assign(new Error("Ungültiger Personenzugang."), { status: 403 });
     }
-    linked.add(id);
+    if (people.has(id)) linked.add(id);
   }
   return [...linked];
 }
@@ -84,6 +87,9 @@ function sanitizeEvent(event) {
   if (!event || typeof event.name !== "string"
     || !Array.isArray(event.route) || !Array.isArray(event.pois) || !Array.isArray(event.participants)) {
     throw new Error("Ungültiges Event.");
+  }
+  if (event.participants.length > 100) {
+    throw new Error("Ein Event darf höchstens 100 Personen enthalten.");
   }
   return {
     name: event.name.trim().slice(0, 64) || "Neues Event",
@@ -212,17 +218,17 @@ function getAccess(request, record) {
   return null;
 }
 
-function allowCreate(request) {
+function allowCreate(request, requests = createRequests, limit = CREATE_LIMIT) {
   const now = Date.now();
   const address = request.socket.remoteAddress ?? "unknown";
-  const previous = createRequests.get(address) ?? { count: 0, resetAt: now + CREATE_WINDOW_MS };
+  const previous = requests.get(address) ?? { count: 0, resetAt: now + CREATE_WINDOW_MS };
   if (now >= previous.resetAt) {
     previous.count = 0;
     previous.resetAt = now + CREATE_WINDOW_MS;
   }
-  if (previous.count >= CREATE_LIMIT) return false;
+  if (previous.count >= limit) return false;
   previous.count += 1;
-  createRequests.set(address, previous);
+  requests.set(address, previous);
   return true;
 }
 
@@ -241,7 +247,7 @@ async function handleApi(request, response, pathname) {
       sendJson(response, 409, { error: "Personenzugang existiert bereits." });
       return;
     }
-    if (!allowCreate(request)) {
+    if (!allowCreate(request, personCreateRequests, PERSON_CREATE_LIMIT)) {
       sendJson(response, 429, { error: "Zu viele Zugänge erstellt. Bitte später erneut versuchen." });
       return;
     }
@@ -374,8 +380,8 @@ async function handleApi(request, response, pathname) {
     let event;
     try {
       event = sanitizeEvent(body?.event);
-    } catch {
-      throw Object.assign(new Error("Ungültiges Event."), { status: 400 });
+    } catch (error) {
+      throw Object.assign(new Error(error.message), { status: 400 });
     }
     const viewerToken = randomBytes(32).toString("hex");
     const editorToken = randomBytes(32).toString("hex");
@@ -590,8 +596,8 @@ async function handleApi(request, response, pathname) {
     let event;
     try {
       event = sanitizeEvent(body?.event);
-    } catch {
-      throw Object.assign(new Error("Ungültiges Event."), { status: 400 });
+    } catch (error) {
+      throw Object.assign(new Error(error.message), { status: 400 });
     }
     const previousEvent = record.event;
     const previousPersonIds = record.personIds;

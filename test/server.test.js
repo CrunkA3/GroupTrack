@@ -390,6 +390,65 @@ test("person bindings survive edits but not removal and cannot be forged on even
   assert.equal(update.status, 409);
 });
 
+test("person credentials and participant limits are validated on event writes", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const unknownId = `participant-${randomUUID()}`;
+  const headers = { "Content-Type": "application/json" };
+  const { ownerToken } = await (await fetch(`${running.url}/api/people`, {
+    method: "POST", headers, body: JSON.stringify({ id }),
+  })).json();
+  const event = {
+    name: "Test", status: "live", route: [], pois: [],
+    participants: [{ id, name: "Alex" }, { id: unknownId, name: "Sam" }],
+  };
+  const create = (data, personTokens) => fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event: data, personTokens }),
+  });
+  assert.equal((await create(event, { [id]: [ownerToken] })).status, 403);
+  assert.equal((await create(event, { [id]: "a".repeat(64) })).status, 403);
+  assert.equal((await create(event, { [`participant-${randomUUID()}`]: ownerToken })).status, 403);
+  const created = await (await create(event, { [unknownId]: "a".repeat(64) })).json();
+  assert.ok(created.id);
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const put = (data, personTokens) => fetch(resource, {
+    method: "PUT", headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+    body: JSON.stringify({ event: data, revision: 1, personTokens }),
+  });
+  assert.equal((await put(event, { [id]: [ownerToken] })).status, 403);
+  const oversized = { ...event, participants: Array.from({ length: 101 }, (_, index) => ({ id: `${index}`, name: "Person" })) };
+  const createResponse = await create(oversized);
+  assert.equal(createResponse.status, 400);
+  assert.match((await createResponse.json()).error, /100/);
+  const updateResponse = await put(oversized);
+  assert.equal(updateResponse.status, 400);
+  assert.match((await updateResponse.json()).error, /100/);
+});
+
+test("person registration does not consume the event creation quota", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const headers = { "Content-Type": "application/json" };
+  const event = { name: "Test", route: [], pois: [], participants: [] };
+  assert.equal((await fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event }),
+  })).status, 201);
+  for (let index = 0; index < 10; index += 1) {
+    assert.equal((await fetch(`${running.url}/api/people`, {
+      method: "POST", headers, body: JSON.stringify({ id: `participant-${randomUUID()}` }),
+    })).status, 201);
+  }
+});
+
 test("overlapping writes acknowledge their own revisions", async (t) => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
   const running = await startServer(await findFreePort(), dataDirectory);
