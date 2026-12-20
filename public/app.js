@@ -902,8 +902,13 @@ async function updatePersonToken(method) {
   $("#revoke-person-token").disabled = true;
   $("#person-select").disabled = true;
   try {
-    const person = await savePersonFromForm();
-    if (!person) return;
+    const person = method === "DELETE"
+      ? people.find((item) => item.id === $("#person-select").value)
+      : await savePersonFromForm();
+    if (!person) {
+      if (method === "DELETE") throw new Error("Für diese Person ist kein Token aktiv.");
+      return;
+    }
     if (!person.ownerToken) {
       if (method === "DELETE") throw new Error("Für diese Person ist kein Token aktiv.");
       const response = await fetch("/api/people", {
