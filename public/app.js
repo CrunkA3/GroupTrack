@@ -827,7 +827,9 @@ function populatePersonSelect(selectedId = "") {
 }
 
 function selectPerson() {
-  const person = people.find((item) => item.id === $("#person-select").value);
+  const selectedId = $("#person-select").value;
+  const person = events.find((item) => item.id === personDialogEventId)?.participants
+    .find((item) => item.id === selectedId) ?? people.find((item) => item.id === selectedId);
   $("#person-name").value = person?.name ?? "";
   $("#person-pace").value = person?.paceKmh ?? 8;
   $("#person-color").value = person?.color ?? "#6178e5";
