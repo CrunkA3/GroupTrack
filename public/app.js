@@ -879,6 +879,7 @@ async function savePersonFromForm() {
     coordinate = map?.getCenter().toArray() ?? DEFAULT_CENTER;
   }
   if (!elements.participantDialog.open || personDialogEventId !== targetEvent.id) return null;
+  if (!events.includes(targetEvent)) throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut speichern.");
   const updatedPeople = [...people.filter((item) => item.id !== person.id), person];
   localStorage.setItem(PEOPLE_STORAGE_KEY, JSON.stringify(updatedPeople));
   people = updatedPeople;
