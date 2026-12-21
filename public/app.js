@@ -1329,12 +1329,14 @@ $("#participant-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (personDialogBusy) return;
   personDialogBusy = true;
+  $("#person-select").disabled = true;
   try {
     if (await savePersonFromForm()) elements.participantDialog.close();
   } catch (error) {
     $("#person-feedback").textContent = `Person konnte nicht gespeichert werden: ${error.message}`;
   } finally {
     personDialogBusy = false;
+    $("#person-select").disabled = false;
   }
 });
 $("#event-form").addEventListener("submit", createNewEvent);
