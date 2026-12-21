@@ -240,6 +240,7 @@ function allowCreate(request, requests = createRequests, limit = CREATE_LIMIT) {
 }
 
 function serializeMutation(key, operation) {
+  if (key.startsWith("person:")) key = "people";
   const previous = mutationQueues.get(key) ?? Promise.resolve();
   const current = previous.catch(() => {}).then(operation);
   mutationQueues.set(key, current);
