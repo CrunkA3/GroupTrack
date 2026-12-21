@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { randomBytes, randomUUID } from "node:crypto";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -275,6 +276,375 @@ test("Garmin tokens are owner-managed and can only append live positions for one
     headers: deviceHeaders,
     body: JSON.stringify({ longitude: 8.6, latitude: 47.4 }),
   })).status, 401);
+});
+
+test("persistent person tokens update only authorized live events across server restarts", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const port = await findFreePort();
+  let running = await startServer(port, dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const ownerToken = randomBytes(32).toString("hex");
+  const jsonHeaders = { "Content-Type": "application/json" };
+  const createPerson = await fetch(`${running.url}/api/people`, {
+    method: "POST", headers: jsonHeaders, body: JSON.stringify({ id, ownerToken }),
+  });
+  assert.equal(createPerson.status, 201);
+  assert.deepEqual(await createPerson.json(), { ownerToken });
+  const tokenUrl = `${running.url}/api/people/${id}/token`;
+  assert.equal((await fetch(tokenUrl, { method: "POST" })).status, 403);
+  const issued = await fetch(tokenUrl, { method: "POST", headers: { Authorization: `Bearer ${ownerToken}` } });
+  const { token } = await issued.json();
+  assert.equal(issued.status, 201);
+  const personData = await readFile(join(dataDirectory, "people.json"), "utf8");
+  assert.equal(personData.includes(ownerToken), false);
+  assert.equal(personData.includes(token), false);
+
+  const event = {
+    name: "Lauf", status: "live", route: [], pois: [],
+    participants: [{ id, name: "Alex", color: "#6178e5", paceKmh: 8, position: null, track: [] }],
+  };
+  const createEvent = async (data, personTokens, personConsents) => fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers: jsonHeaders, body: JSON.stringify({ event: data, personTokens, personConsents }),
+  });
+  assert.equal((await createEvent(event, { [id]: ownerToken })).status, 403);
+  assert.equal((await createEvent(event, { [id]: "a".repeat(64) }, [id])).status, 403);
+  const first = await (await createEvent(event, { [id]: ownerToken }, [id])).json();
+  const second = await (await createEvent(event, { [id]: ownerToken }, [id])).json();
+  const unlinked = await (await createEvent(event)).json();
+  const planned = await (await createEvent({ ...event, status: "planned" }, { [id]: ownerToken }, [id])).json();
+  const eventFile = await readFile(join(dataDirectory, "shared-events.json"), "utf8");
+  assert.equal(eventFile.includes(ownerToken), false);
+  await stopServer(running.child);
+  running = await startServer(port, dataDirectory);
+  const positionUrl = `${running.url}/api/garmin-position`;
+  const deviceHeaders = { ...jsonHeaders, Authorization: `Bearer ${token}` };
+  const update = await fetch(positionUrl, {
+    method: "POST", headers: deviceHeaders, body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  });
+  assert.equal(update.status, 200);
+  assert.deepEqual(await update.json(), { updatedEvents: 2 });
+  const readEvent = async (created) => (await (await fetch(`${running.url}/api/shared-events/${created.id}`, {
+    headers: { Authorization: `Bearer ${created.viewerToken}` },
+  })).json());
+  assert.deepEqual((await readEvent(first)).event.participants[0].position, [8.5, 47.3]);
+  assert.deepEqual((await readEvent(second)).event.participants[0].track, [[8.5, 47.3]]);
+  assert.equal((await readEvent(unlinked)).event.participants[0].position, null);
+  assert.equal((await readEvent(planned)).event.participants[0].position, null);
+
+  const pending = startPartialJsonPost(positionUrl, deviceHeaders);
+  const rotated = await (await fetch(tokenUrl, {
+    method: "POST", headers: { Authorization: `Bearer ${ownerToken}` },
+  })).json();
+  pending.complete();
+  assert.equal(await pending.response, 401);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST", headers: deviceHeaders, body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  })).status, 401);
+  assert.equal((await fetch(tokenUrl, {
+    method: "DELETE", headers: { Authorization: `Bearer ${ownerToken}` },
+  })).status, 204);
+  assert.equal((await fetch(positionUrl, {
+    method: "POST", headers: { ...jsonHeaders, Authorization: `Bearer ${rotated.token}` },
+    body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  })).status, 401);
+});
+
+test("person bindings survive edits but not removal and cannot be forged on event updates", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const ownerToken = randomBytes(32).toString("hex");
+  const headers = { "Content-Type": "application/json" };
+  const registration = await fetch(`${running.url}/api/people`, {
+    method: "POST", headers, body: JSON.stringify({ id, ownerToken }),
+  });
+  assert.equal(registration.status, 201);
+  assert.deepEqual(await registration.json(), { ownerToken });
+  const event = {
+    name: "Lauf", status: "live", route: [], pois: [],
+    participants: [{ id, name: "Alex", position: null, track: [] }],
+  };
+  const created = await (await fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event }),
+  })).json();
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const put = (data, revision, personTokens, personConsents) => fetch(resource, {
+    method: "PUT", headers: { ...headers, Authorization: `Bearer ${created.editorToken}` },
+    body: JSON.stringify({ event: data, revision, personTokens, personConsents }),
+  });
+  assert.equal((await put(event, 1, { [id]: "b".repeat(64) }, [id])).status, 403);
+  assert.equal((await put(event, 1, { [id]: ownerToken }, [id])).status, 200);
+  assert.equal((await put(event, 2)).status, 200);
+  assert.equal((await put(event, 3, {}, [])).status, 200);
+  const { token } = await (await fetch(`${running.url}/api/people/${id}/token`, {
+    method: "POST", headers: { Authorization: `Bearer ${ownerToken}` },
+  })).json();
+  assert.equal((await put({ ...event, participants: [] }, 4)).status, 200);
+  assert.equal((await put(event, 5)).status, 200);
+  const update = await fetch(`${running.url}/api/garmin-position`, {
+    method: "POST", headers: { ...headers, Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  });
+  assert.equal(update.status, 409);
+});
+
+test("saved-person Garmin tokens require consent and are disabled by revocation", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const ownerToken = randomBytes(32).toString("hex");
+  const headers = { "Content-Type": "application/json" };
+  assert.equal((await fetch(`${running.url}/api/people`, {
+    method: "POST", headers, body: JSON.stringify({ id, ownerToken }),
+  })).status, 201);
+  const event = {
+    name: "Test", status: "live", route: [], pois: [],
+    participants: [{ id, name: "Alex", position: null, track: [] }],
+  };
+  const created = await (await fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event }),
+  })).json();
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const eventOwner = { Authorization: "Bearer " + created.ownerToken };
+  const tokenUrl = `${resource}/garmin-token`;
+  const createGarminToken = () => fetch(tokenUrl, {
+    method: "POST",
+    headers: { ...headers, ...eventOwner },
+    body: JSON.stringify({ participantId: id }),
+  });
+  assert.equal((await createGarminToken()).status, 403);
+  assert.equal((await fetch(resource, {
+    method: "PUT",
+    headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+    body: JSON.stringify({ event, revision: 1, personTokens: { [id]: ownerToken }, personConsents: [id] }),
+  })).status, 200);
+  const issued = await createGarminToken();
+  assert.equal(issued.status, 201);
+  const { token } = await issued.json();
+  assert.equal((await fetch(resource, {
+    method: "PUT",
+    headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+    body: JSON.stringify({ event: { ...event, name: "Updated" }, revision: 2 }),
+  })).status, 200);
+  const revoked = await fetch(`${resource}/person-consents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { ...headers, ...eventOwner },
+    body: JSON.stringify({ ownerToken }),
+  });
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(await revoked.json(), { revision: 4, changed: true });
+  assert.equal((await fetch(resource, {
+    method: "PUT",
+    headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+    body: JSON.stringify({ event: { ...event, name: "Latest" }, revision: 4 }),
+  })).status, 200);
+  const noOpRevoke = await fetch(`${resource}/person-consents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { ...headers, ...eventOwner },
+    body: JSON.stringify({ ownerToken }),
+  });
+  assert.deepEqual(await noOpRevoke.json(), { revision: 5, changed: false });
+  assert.equal((await fetch(resource, {
+    method: "PUT",
+    headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+    body: JSON.stringify({ event: { ...event, name: "Stale" }, revision: 4, personTokens: { [id]: ownerToken }, personConsents: [id] }),
+  })).status, 409);
+  const latest = await (await fetch(resource, {
+    headers: { Authorization: "Bearer " + created.ownerToken },
+  })).json();
+  assert.equal(latest.event.name, "Latest");
+  assert.deepEqual(latest.personConsents, []);
+  assert.equal((await fetch(`${resource}/garmin-position`, {
+    method: "POST",
+    headers: { ...headers, Authorization: "Bearer " + token },
+    body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  })).status, 401);
+});
+
+test("person credentials and participant limits are validated on event writes", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const unknownId = `participant-${randomUUID()}`;
+  const ownerToken = randomBytes(32).toString("hex");
+  const headers = { "Content-Type": "application/json" };
+  const registration = await fetch(`${running.url}/api/people`, {
+    method: "POST", headers, body: JSON.stringify({ id, ownerToken }),
+  });
+  assert.equal(registration.status, 201);
+  assert.deepEqual(await registration.json(), { ownerToken });
+  const event = {
+    name: "Test", status: "live", route: [], pois: [],
+    participants: [{ id, name: "Alex" }, { id: unknownId, name: "Sam" }],
+  };
+  const create = (data, personTokens, personConsents) => fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event: data, personTokens, personConsents }),
+  });
+  assert.equal((await create(event, { [id]: ownerToken })).status, 403);
+  assert.equal((await create(event, { [id]: [ownerToken] }, [id])).status, 403);
+  assert.equal((await create(event, { [id]: "a".repeat(64) }, [id])).status, 403);
+  assert.equal((await create(event, { [`participant-${randomUUID()}`]: ownerToken }, ["participant-other"])).status, 403);
+  const created = await (await create(event, { [unknownId]: "a".repeat(64) }, [unknownId])).json();
+  assert.ok(created.id);
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const put = (data, personTokens, personConsents) => fetch(resource, {
+    method: "PUT", headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+    body: JSON.stringify({ event: data, revision: 1, personTokens, personConsents }),
+  });
+  assert.equal((await put(event, { [id]: [ownerToken] }, [id])).status, 403);
+  const oversized = { ...event, participants: Array.from({ length: 101 }, (_, index) => ({ id: `${index}`, name: "Person" })) };
+  const createResponse = await create(oversized);
+  assert.equal(createResponse.status, 400);
+  assert.match((await createResponse.json()).error, /100/);
+  const updateResponse = await put(oversized);
+  assert.equal(updateResponse.status, 400);
+  assert.match((await updateResponse.json()).error, /100/);
+});
+
+test("person registration requires a private client credential and supports safe retries", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const url = `${running.url}/api/people`;
+  const headers = { "Content-Type": "application/json" };
+  assert.equal((await fetch(url, {
+    method: "POST", headers, body: JSON.stringify({ id }),
+  })).status, 400);
+  const ownerToken = randomBytes(32).toString("hex");
+  const register = () => fetch(url, {
+    method: "POST", headers, body: JSON.stringify({ id, ownerToken }),
+  });
+  const initial = await register();
+  assert.equal(initial.status, 201);
+  assert.deepEqual(await initial.json(), { ownerToken });
+  const retry = await register();
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), { ownerToken });
+  assert.equal((await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ id, ownerToken: randomBytes(32).toString("hex") }),
+  })).status, 409);
+  assert.equal((await fetch(`${running.url}/api/people/${id}/token`, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + ownerToken },
+  })).status, 201);
+});
+
+test("person registration does not consume the event creation quota", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const headers = { "Content-Type": "application/json" };
+  const event = { name: "Test", route: [], pois: [], participants: [] };
+  assert.equal((await fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event }),
+  })).status, 201);
+  for (let index = 0; index < 10; index += 1) {
+    assert.equal((await fetch(`${running.url}/api/people`, {
+      method: "POST", headers, body: JSON.stringify({
+        id: `participant-${randomUUID()}`,
+        ownerToken: randomBytes(32).toString("hex"),
+      }),
+    })).status, 201);
+  }
+});
+
+test("concurrent person token rotation and revocation cannot restore the old token", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const id = `participant-${randomUUID()}`;
+  const ownerToken = randomBytes(32).toString("hex");
+  const headers = { Authorization: "Bearer " + ownerToken };
+  const url = `${running.url}/api/people/${id}/token`;
+  assert.equal((await fetch(`${running.url}/api/people`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, ownerToken }),
+  })).status, 201);
+  const old = await (await fetch(url, { method: "POST", headers })).json();
+  const [rotation, revocation] = await Promise.all([
+    fetch(url, { method: "POST", headers }),
+    fetch(url, { method: "DELETE", headers }),
+  ]);
+  assert.equal(rotation.status, 201);
+  assert.equal(revocation.status, 204);
+  assert.equal((await fetch(`${running.url}/api/garmin-position`, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + old.token, "Content-Type": "application/json" },
+    body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+  })).status, 401);
+});
+
+test("event edits and Garmin positions serialize revisions", async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "grouptrack-"));
+  const running = await startServer(await findFreePort(), dataDirectory);
+  t.after(async () => {
+    await stopServer(running.child);
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const headers = { "Content-Type": "application/json" };
+  const event = {
+    name: "Test", status: "live", route: [], pois: [],
+    participants: [{ id: "runner", name: "Alex", position: null, track: [] }],
+  };
+  const created = await (await fetch(`${running.url}/api/shared-events`, {
+    method: "POST", headers, body: JSON.stringify({ event }),
+  })).json();
+  const resource = `${running.url}/api/shared-events/${created.id}`;
+  const issued = await fetch(`${resource}/garmin-token`, {
+    method: "POST",
+    headers: { ...headers, Authorization: "Bearer " + created.ownerToken },
+    body: JSON.stringify({ participantId: "runner" }),
+  });
+  const { token } = await issued.json();
+  const [position, edit] = await Promise.all([
+    fetch(`${resource}/garmin-position`, {
+      method: "POST",
+      headers: { ...headers, Authorization: "Bearer " + token },
+      body: JSON.stringify({ longitude: 8.5, latitude: 47.3 }),
+    }),
+    fetch(resource, {
+      method: "PUT",
+      headers: { ...headers, Authorization: "Bearer " + created.editorToken },
+      body: JSON.stringify({ event: { ...event, name: "Updated" }, revision: 1 }),
+    }),
+  ]);
+  assert.equal(position.status, 200);
+  assert.ok([200, 409].includes(edit.status));
+  const latest = await (await fetch(resource, {
+    headers: { Authorization: "Bearer " + created.viewerToken },
+  })).json();
+  assert.equal(latest.revision, edit.status === 200 ? 3 : 2);
+  assert.deepEqual(latest.event.participants[0].position, [8.5, 47.3]);
+  assert.equal(latest.event.name, edit.status === 200 ? "Updated" : "Test");
 });
 
 test("overlapping writes acknowledge their own revisions", async (t) => {

@@ -10,15 +10,20 @@ const publicRoot = resolve(root, "public");
 const mapLibreRoot = resolve(root, "node_modules/maplibre-gl/dist");
 const dataRoot = resolve(process.env.GROUPTRACK_DATA_DIR ?? resolve(root, "data"));
 const sharedEventsPath = resolve(dataRoot, "shared-events.json");
+const peoplePath = resolve(dataRoot, "people.json");
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST ?? "127.0.0.1";
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_SHARED_EVENTS = 1_000;
 const CREATE_LIMIT = 10;
+const PERSON_CREATE_LIMIT = 100;
 const CREATE_WINDOW_MS = 60 * 60 * 1000;
 const sharedEvents = new Map();
+const people = new Map();
 const createRequests = new Map();
+const personCreateRequests = new Map();
 const garminUpdateRequests = new Map();
+const mutationQueues = new Map();
 let persistence = Promise.resolve();
 const contentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openfreemap.org https://*.openstreetmap.org https://s3.amazonaws.com; font-src 'self' data:; connect-src 'self' https://*.openfreemap.org https://*.openstreetmap.org https://s3.amazonaws.com https://api.open-meteo.com; worker-src 'self' blob:";
 const mimeTypes = {
@@ -53,10 +58,45 @@ function normalizeGarminTokenHashes(tokenHashes) {
   return normalized;
 }
 
+function validPersonId(id) {
+  return typeof id === "string" && /^participant-[a-f0-9-]{36}$/i.test(id);
+}
+
+function authorizedPerson(id, token) {
+  const person = people.get(id);
+  return person && typeof token === "string" && /^[a-f0-9]{64}$/i.test(token)
+    && timingSafeEqual(Buffer.from(hashToken(token), "hex"), Buffer.from(person.ownerHash, "hex"));
+}
+
+function eventPeople(event, previous = [], credentials = {}, consents) {
+  if (!credentials || typeof credentials !== "object" || Array.isArray(credentials)) {
+    throw Object.assign(new Error("Ungültige Personenzugänge."), { status: 400 });
+  }
+  if (consents !== undefined && (!Array.isArray(consents) || consents.some((id) => typeof id !== "string"))) {
+    throw Object.assign(new Error("Ungültige Personenfreigaben."), { status: 400 });
+  }
+  const ids = new Set(event.participants.map((person) => person.id));
+  const consented = consents === undefined ? null : new Set(consents);
+  const linked = new Set(previous.filter((id) => ids.has(id) && people.has(id)
+    && (!consented || consented.has(id))));
+  for (const [id, token] of Object.entries(credentials)) {
+    if (!ids.has(id) || typeof token !== "string" || !/^[a-f0-9]{64}$/i.test(token)
+      || !consented?.has(id)
+      || (people.has(id) && !authorizedPerson(id, token))) {
+      throw Object.assign(new Error("Ungültiger Personenzugang."), { status: 403 });
+    }
+    if (people.has(id)) linked.add(id);
+  }
+  return [...linked];
+}
+
 function sanitizeEvent(event) {
   if (!event || typeof event.name !== "string"
     || !Array.isArray(event.route) || !Array.isArray(event.pois) || !Array.isArray(event.participants)) {
     throw new Error("Ungültiges Event.");
+  }
+  if (event.participants.length > 100) {
+    throw new Error("Ein Event darf höchstens 100 Personen enthalten.");
   }
   return {
     name: event.name.trim().slice(0, 64) || "Neues Event",
@@ -100,6 +140,7 @@ async function loadSharedEvents() {
           editHash: record.editHash,
           ...(record.ownerHash ? { ownerHash: record.ownerHash } : {}),
           garminTokenHashes: normalizeGarminTokenHashes(record.garminTokenHashes),
+          personIds: Array.isArray(record.personIds) ? record.personIds.filter(validPersonId) : [],
           revision: record.revision,
         });
       } catch {
@@ -109,6 +150,30 @@ async function loadSharedEvents() {
   } catch (error) {
     if (error.code !== "ENOENT") console.error("Freigegebene Events konnten nicht geladen werden.");
   }
+}
+
+async function loadPeople() {
+  try {
+    const records = JSON.parse(await readFile(peoplePath, "utf8"));
+    for (const [id, person] of Object.entries(records)) {
+      if (validPersonId(id) && isValidHash(person?.ownerHash)
+        && (person.tokenHash === null || isValidHash(person.tokenHash))) {
+        people.set(id, person);
+      }
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+function savePeople() {
+  persistence = persistence.catch(() => {}).then(async () => {
+    await mkdir(dataRoot, { recursive: true, mode: 0o700 });
+    const temporaryPath = `${peoplePath}.${randomUUID()}.tmp`;
+    await writeFile(temporaryPath, JSON.stringify(Object.fromEntries(people)), { mode: 0o600 });
+    await rename(temporaryPath, peoplePath);
+  });
+  return persistence;
 }
 
 function saveSharedEvents() {
@@ -160,21 +225,181 @@ function getAccess(request, record) {
   return null;
 }
 
-function allowCreate(request) {
+function allowCreate(request, requests = createRequests, limit = CREATE_LIMIT) {
   const now = Date.now();
   const address = request.socket.remoteAddress ?? "unknown";
-  const previous = createRequests.get(address) ?? { count: 0, resetAt: now + CREATE_WINDOW_MS };
+  const previous = requests.get(address) ?? { count: 0, resetAt: now + CREATE_WINDOW_MS };
   if (now >= previous.resetAt) {
     previous.count = 0;
     previous.resetAt = now + CREATE_WINDOW_MS;
   }
-  if (previous.count >= CREATE_LIMIT) return false;
+  if (previous.count >= limit) return false;
   previous.count += 1;
-  createRequests.set(address, previous);
+  requests.set(address, previous);
   return true;
 }
 
+function serializeMutation(key, operation) {
+  if (key.startsWith("person:")) key = "people";
+  const previous = mutationQueues.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(operation);
+  mutationQueues.set(key, current);
+  return current.finally(() => {
+    if (mutationQueues.get(key) === current) mutationQueues.delete(key);
+  });
+}
+
 async function handleApi(request, response, pathname) {
+  if (pathname === "/api/people" && request.method === "POST") {
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      sendJson(response, 415, { error: "Content-Type application/json erforderlich." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (!validPersonId(body?.id)) {
+      sendJson(response, 400, { error: "Ungültige Personen-ID." });
+      return;
+    }
+    if (typeof body.ownerToken !== "string" || !/^[a-f0-9]{64}$/i.test(body.ownerToken)) {
+      sendJson(response, 400, { error: "Ungültiger Personenzugang." });
+      return;
+    }
+    await serializeMutation(`person:${body.id}`, async () => {
+      const ownerHash = hashToken(body.ownerToken);
+      const existing = people.get(body.id);
+      if (existing) {
+        if (timingSafeEqual(Buffer.from(ownerHash, "hex"), Buffer.from(existing.ownerHash, "hex"))) {
+          sendJson(response, 200, { ownerToken: body.ownerToken });
+        } else {
+          sendJson(response, 409, { error: "Personenzugang existiert bereits." });
+        }
+        return;
+      }
+      if (!allowCreate(request, personCreateRequests, PERSON_CREATE_LIMIT)) {
+        sendJson(response, 429, { error: "Zu viele Zugänge erstellt. Bitte später erneut versuchen." });
+        return;
+      }
+      people.set(body.id, { ownerHash, tokenHash: null });
+      try {
+        await savePeople();
+      } catch {
+        people.delete(body.id);
+        throw Object.assign(new Error("Personenzugang konnte nicht gespeichert werden."), { status: 500 });
+      }
+      sendJson(response, 201, { ownerToken: body.ownerToken });
+    });
+    return;
+  }
+
+  const personTokenMatch = pathname.match(/^\/api\/people\/(participant-[a-f0-9-]{36})\/token$/i);
+  if (personTokenMatch) {
+    if (request.method !== "POST" && request.method !== "DELETE") {
+      response.writeHead(405, { Allow: "POST, DELETE" }).end();
+      return;
+    }
+    const id = personTokenMatch[1];
+    const [scheme, ownerToken] = (request.headers.authorization ?? "").split(" ");
+    await serializeMutation(`person:${id}`, async () => {
+      const person = people.get(id);
+      if (!person || scheme !== "Bearer" || !authorizedPerson(id, ownerToken)) {
+        sendJson(response, 403, { error: "Ungültiger Personenzugang." });
+        return;
+      }
+      const previous = person.tokenHash;
+      if (request.method === "DELETE" && !previous) {
+        sendJson(response, 404, { error: "Für diese Person ist kein Token aktiv." });
+        return;
+      }
+      const token = request.method === "POST" ? randomBytes(32).toString("hex") : null;
+      person.tokenHash = token ? hashToken(token) : null;
+      try {
+        await savePeople();
+      } catch {
+        person.tokenHash = previous;
+        throw Object.assign(new Error("Token konnte nicht gespeichert werden."), { status: 500 });
+      }
+      if (token) sendJson(response, 201, { token });
+      else response.writeHead(204, { "Cache-Control": "no-store" }).end();
+    });
+    return;
+  }
+
+  if (pathname === "/api/garmin-position") {
+    if (request.method !== "POST") {
+      response.writeHead(405, { Allow: "POST" }).end();
+      return;
+    }
+    const [scheme, token] = (request.headers.authorization ?? "").split(" ");
+    const tokenHash = /^[a-f0-9]{64}$/i.test(token ?? "") ? hashToken(token) : null;
+    const entry = tokenHash && [...people].find(([, person]) => person.tokenHash
+      && timingSafeEqual(Buffer.from(tokenHash, "hex"), Buffer.from(person.tokenHash, "hex")));
+    if (scheme !== "Bearer" || !entry) {
+      sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });
+      return;
+    }
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      sendJson(response, 415, { error: "Content-Type application/json erforderlich." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    if (entry[1].tokenHash !== tokenHash) {
+      sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });
+      return;
+    }
+    const coordinate = [body?.longitude, body?.latitude];
+    if (!coordinate.every((value) => typeof value === "number") || !isCoordinate(coordinate)) {
+      sendJson(response, 400, { error: "Ungültige GPS-Koordinaten." });
+      return;
+    }
+    await serializeMutation(`person:${entry[0]}`, () => serializeMutation("shared-events", async () => {
+      const currentPerson = people.get(entry[0]);
+      if (!currentPerson?.tokenHash
+        || !timingSafeEqual(Buffer.from(tokenHash, "hex"), Buffer.from(currentPerson.tokenHash, "hex"))) {
+        sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });
+        return;
+      }
+      const targets = [...sharedEvents.values()].filter((record) => record.event.status === "live"
+        && record.personIds?.includes(entry[0])
+        && record.event.participants.some((person) => person.id === entry[0]));
+      if (!targets.length) {
+        sendJson(response, 409, { error: "Für diese Person ist kein zugeordnetes Event live." });
+        return;
+      }
+      const updateKey = `person:${entry[0]}`;
+      const now = Date.now();
+      if (now - (garminUpdateRequests.get(updateKey) ?? 0) < 5_000) {
+        sendJson(response, 429, { error: "Bitte GPS-Positionen frühestens alle fünf Sekunden senden." });
+        return;
+      }
+      garminUpdateRequests.set(updateKey, now);
+      const previous = targets.map((record) => {
+        const participant = record.event.participants.find((person) => person.id === entry[0]);
+        const state = { record, participant, position: participant.position, track: participant.track, revision: record.revision };
+        participant.position = coordinate;
+        participant.track = [...(participant.track ?? [])];
+        if (!participant.track.length || distanceKm(participant.track.at(-1), coordinate) > 0.005) {
+          participant.track.push(coordinate);
+          if (participant.track.length > 10_000) participant.track = participant.track.slice(-10_000);
+        }
+        record.revision += 1;
+        return state;
+      });
+      try {
+        await saveSharedEvents();
+      } catch {
+        for (const state of previous) {
+          state.participant.position = state.position;
+          state.participant.track = state.track;
+          state.record.revision = state.revision;
+        }
+        garminUpdateRequests.delete(updateKey);
+        throw Object.assign(new Error("Garmin-Position konnte nicht gespeichert werden."), { status: 500 });
+      }
+      sendJson(response, 200, { updatedEvents: targets.length });
+    }));
+    return;
+  }
+
   if (pathname === "/api/shared-events" && request.method === "POST") {
     if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
       sendJson(response, 415, { error: "Content-Type application/json erforderlich." });
@@ -192,40 +417,93 @@ async function handleApi(request, response, pathname) {
     let event;
     try {
       event = sanitizeEvent(body?.event);
-    } catch {
-      throw Object.assign(new Error("Ungültiges Event."), { status: 400 });
+    } catch (error) {
+      throw Object.assign(new Error(error.message), { status: 400 });
     }
-    const viewerToken = randomBytes(32).toString("hex");
-    const editorToken = randomBytes(32).toString("hex");
-    const ownerToken = randomBytes(32).toString("hex");
-    const id = randomUUID();
-    const record = {
-      event,
-      viewHash: hashToken(viewerToken),
-      editHash: hashToken(editorToken),
-      ownerHash: hashToken(ownerToken),
-      garminTokenHashes: Object.create(null),
-      revision: 1,
-    };
-    sharedEvents.set(id, record);
-    try {
-      await saveSharedEvents();
-    } catch {
-      sharedEvents.delete(id);
-      throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
-    }
-    sendJson(response, 201, { id, viewerToken, editorToken, ownerToken, event, revision: record.revision });
+    await serializeMutation("shared-events", async () => {
+      if (sharedEvents.size >= MAX_SHARED_EVENTS) {
+        sendJson(response, 507, { error: "Der Event-Speicher ist voll." });
+        return;
+      }
+      const viewerToken = randomBytes(32).toString("hex");
+      const editorToken = randomBytes(32).toString("hex");
+      const ownerToken = randomBytes(32).toString("hex");
+      const id = randomUUID();
+      const record = {
+        event,
+        viewHash: hashToken(viewerToken),
+        editHash: hashToken(editorToken),
+        ownerHash: hashToken(ownerToken),
+        garminTokenHashes: Object.create(null),
+        personIds: eventPeople(event, [], body.personTokens, body.personConsents),
+        revision: 1,
+      };
+      sharedEvents.set(id, record);
+      try {
+        await saveSharedEvents();
+      } catch {
+        sharedEvents.delete(id);
+        throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
+      }
+      sendJson(response, 201, { id, viewerToken, editorToken, ownerToken, event, revision: record.revision });
+    });
     return;
   }
 
   const garminMatch = pathname.match(/^\/api\/shared-events\/([a-f0-9-]{36})\/garmin-(token|position)$/i);
+  const personConsentMatch = pathname.match(/^\/api\/shared-events\/([a-f0-9-]{36})\/person-consents\/(participant-[a-f0-9-]{36})$/i);
+  if (personConsentMatch) {
+    if (request.method !== "DELETE") {
+      response.writeHead(405, { Allow: "DELETE" }).end();
+      return;
+    }
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      sendJson(response, 415, { error: "Content-Type application/json erforderlich." });
+      return;
+    }
+    const body = await readJsonBody(request);
+    const [, eventId, participantId] = personConsentMatch;
+    await serializeMutation("shared-events", async () => {
+      const record = sharedEvents.get(eventId);
+      if (!record) {
+        sendJson(response, 404, { error: "Event nicht gefunden." });
+        return;
+      }
+      const access = getAccess(request, record);
+      if ((access !== "owner" && access !== "edit") || !authorizedPerson(participantId, body?.ownerToken)) {
+        sendJson(response, 403, { error: "Ungültige Personenfreigabe." });
+        return;
+      }
+      if (!(record.personIds ?? []).includes(participantId)) {
+        sendJson(response, 200, { revision: record.revision, changed: false });
+        return;
+      }
+      const previousPersonIds = record.personIds;
+      const previousGarminTokenHashes = record.garminTokenHashes;
+      const previousRevision = record.revision;
+      record.personIds = previousPersonIds.filter((id) => id !== participantId);
+      record.garminTokenHashes = normalizeGarminTokenHashes(previousGarminTokenHashes);
+      delete record.garminTokenHashes[participantId];
+      record.revision += 1;
+      try {
+        await saveSharedEvents();
+      } catch {
+        record.personIds = previousPersonIds;
+        record.garminTokenHashes = previousGarminTokenHashes;
+        record.revision = previousRevision;
+        throw Object.assign(new Error("Personenfreigabe konnte nicht widerrufen werden."), { status: 500 });
+      }
+      sendJson(response, 200, { revision: record.revision, changed: true });
+    });
+    return;
+  }
+
   if (garminMatch) {
     const record = sharedEvents.get(garminMatch[1]);
     if (!record) {
       sendJson(response, 404, { error: "Event nicht gefunden." });
       return;
     }
-    record.garminTokenHashes = normalizeGarminTokenHashes(record.garminTokenHashes);
     if (garminMatch[2] === "token") {
       if (request.method !== "POST" && request.method !== "DELETE") {
         response.writeHead(405, { Allow: "POST, DELETE" }).end();
@@ -246,33 +524,52 @@ async function handleApi(request, response, pathname) {
         sendJson(response, 400, { error: "Ungültige teilnehmende Person." });
         return;
       }
-      record.garminTokenHashes = Object.assign(Object.create(null), record.garminTokenHashes);
-      const previousTokenHash = record.garminTokenHashes[participantId];
-      if (request.method === "DELETE") {
-        if (!previousTokenHash) {
-          sendJson(response, 404, { error: "Für diese Person ist kein Garmin-Zugriffsschlüssel aktiv." });
+      await serializeMutation("shared-events", async () => {
+        const currentRecord = sharedEvents.get(garminMatch[1]);
+        if (!currentRecord) {
+          sendJson(response, 404, { error: "Event nicht gefunden." });
           return;
         }
-        delete record.garminTokenHashes[participantId];
+        if (getAccess(request, currentRecord) !== "owner") {
+          sendJson(response, 403, { error: "Nur der Besitzer kann Garmin-Zugriffsschlüssel verwalten." });
+          return;
+        }
+        if (!currentRecord.event.participants.some((participant) => participant.id === participantId)) {
+          sendJson(response, 400, { error: "Ungültige teilnehmende Person." });
+          return;
+        }
+        if (people.has(participantId) && !currentRecord.personIds?.includes(participantId)) {
+          sendJson(response, 403, { error: "Für diese Person ist keine Garmin-Freigabe für das Event erteilt." });
+          return;
+        }
+        currentRecord.garminTokenHashes = normalizeGarminTokenHashes(currentRecord.garminTokenHashes);
+        const previousTokenHash = currentRecord.garminTokenHashes[participantId];
+        if (request.method === "DELETE") {
+          if (!previousTokenHash) {
+            sendJson(response, 404, { error: "Für diese Person ist kein Garmin-Zugriffsschlüssel aktiv." });
+            return;
+          }
+          delete currentRecord.garminTokenHashes[participantId];
+          try {
+            await saveSharedEvents();
+          } catch {
+            currentRecord.garminTokenHashes[participantId] = previousTokenHash;
+            throw Object.assign(new Error("Garmin-Zugriffsschlüssel konnte nicht widerrufen werden."), { status: 500 });
+          }
+          response.writeHead(204, { "Cache-Control": "no-store" }).end();
+          return;
+        }
+        const token = randomBytes(32).toString("hex");
+        currentRecord.garminTokenHashes[participantId] = hashToken(token);
         try {
           await saveSharedEvents();
         } catch {
-          record.garminTokenHashes[participantId] = previousTokenHash;
-          throw Object.assign(new Error("Garmin-Zugriffsschlüssel konnte nicht widerrufen werden."), { status: 500 });
+          if (previousTokenHash) currentRecord.garminTokenHashes[participantId] = previousTokenHash;
+          else delete currentRecord.garminTokenHashes[participantId];
+          throw Object.assign(new Error("Garmin-Zugriffsschlüssel konnte nicht gespeichert werden."), { status: 500 });
         }
-        response.writeHead(204, { "Cache-Control": "no-store" }).end();
-        return;
-      }
-      const token = randomBytes(32).toString("hex");
-      record.garminTokenHashes[participantId] = hashToken(token);
-      try {
-        await saveSharedEvents();
-      } catch {
-        if (previousTokenHash) record.garminTokenHashes[participantId] = previousTokenHash;
-        else delete record.garminTokenHashes[participantId];
-        throw Object.assign(new Error("Garmin-Zugriffsschlüssel konnte nicht gespeichert werden."), { status: 500 });
-      }
-      sendJson(response, 201, { token });
+        sendJson(response, 201, { token });
+      });
       return;
     }
     if (request.method !== "POST") {
@@ -296,63 +593,69 @@ async function handleApi(request, response, pathname) {
       return;
     }
     const body = await readJsonBody(request);
-    const currentRecord = sharedEvents.get(garminMatch[1]);
-    if (!currentRecord) {
-      sendJson(response, 404, { error: "Event nicht gefunden." });
-      return;
-    }
-    currentRecord.garminTokenHashes = normalizeGarminTokenHashes(currentRecord.garminTokenHashes);
-    const currentTokenHash = currentRecord.garminTokenHashes[device[0]];
-    if (currentRecord !== record || !currentTokenHash
-      || !timingSafeEqual(Buffer.from(tokenHash, "hex"), Buffer.from(currentTokenHash, "hex"))) {
-      sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });
-      return;
-    }
-    if (currentRecord.event.status !== "live") {
-      sendJson(response, 409, { error: "Das Event ist nicht live." });
-      return;
-    }
     const coordinate = [body?.longitude, body?.latitude];
     if (!coordinate.every((value) => typeof value === "number") || !isCoordinate(coordinate)) {
       sendJson(response, 400, { error: "Ungültige GPS-Koordinaten." });
       return;
     }
-    const participant = currentRecord.event.participants.find((person) => person.id === device[0]);
-    if (!participant) {
-      delete currentRecord.garminTokenHashes[device[0]];
-      await saveSharedEvents();
-      sendJson(response, 404, { error: "Teilnehmende Person nicht gefunden." });
-      return;
-    }
-    const updateKey = `${garminMatch[1]}:${device[0]}`;
-    const now = Date.now();
-    if (now - (garminUpdateRequests.get(updateKey) ?? 0) < 5_000) {
-      sendJson(response, 429, { error: "Bitte GPS-Positionen frühestens alle fünf Sekunden senden." });
-      return;
-    }
-    garminUpdateRequests.set(updateKey, now);
-    const previousPosition = participant.position;
-    const previousTrack = participant.track ? [...participant.track] : null;
-    const previousRevision = currentRecord.revision;
-    participant.position = coordinate;
-    participant.track ??= [];
-    const lastPosition = participant.track.at(-1);
-    if (!lastPosition || distanceKm(lastPosition, coordinate) > 0.005) {
-      participant.track.push(coordinate);
-      if (participant.track.length > 10_000) participant.track = participant.track.slice(-10_000);
-    }
-    currentRecord.revision += 1;
-    const revision = currentRecord.revision;
-    try {
-      await saveSharedEvents();
-    } catch {
-      participant.position = previousPosition;
-      if (previousTrack) participant.track = previousTrack;
-      else delete participant.track;
-      currentRecord.revision = previousRevision;
-      throw Object.assign(new Error("Garmin-Position konnte nicht gespeichert werden."), { status: 500 });
-    }
-    sendJson(response, 200, { revision });
+    await serializeMutation("shared-events", async () => {
+      const currentRecord = sharedEvents.get(garminMatch[1]);
+      if (!currentRecord) {
+        sendJson(response, 404, { error: "Event nicht gefunden." });
+        return;
+      }
+      currentRecord.garminTokenHashes = normalizeGarminTokenHashes(currentRecord.garminTokenHashes);
+      const currentTokenHash = currentRecord.garminTokenHashes[device[0]];
+      if (currentRecord !== record || !currentTokenHash
+        || !timingSafeEqual(Buffer.from(tokenHash, "hex"), Buffer.from(currentTokenHash, "hex"))) {
+        sendJson(response, 401, { error: "Ungültiger oder widerrufener Garmin-Zugriffsschlüssel." });
+        return;
+      }
+      if (people.has(device[0]) && !currentRecord.personIds?.includes(device[0])) {
+        sendJson(response, 401, { error: "Für diese Person ist keine Garmin-Freigabe für das Event erteilt." });
+        return;
+      }
+      if (currentRecord.event.status !== "live") {
+        sendJson(response, 409, { error: "Das Event ist nicht live." });
+        return;
+      }
+      const participant = currentRecord.event.participants.find((person) => person.id === device[0]);
+      if (!participant) {
+        delete currentRecord.garminTokenHashes[device[0]];
+        await saveSharedEvents();
+        sendJson(response, 404, { error: "Teilnehmende Person nicht gefunden." });
+        return;
+      }
+      const updateKey = `${garminMatch[1]}:${device[0]}`;
+      const now = Date.now();
+      if (now - (garminUpdateRequests.get(updateKey) ?? 0) < 5_000) {
+        sendJson(response, 429, { error: "Bitte GPS-Positionen frühestens alle fünf Sekunden senden." });
+        return;
+      }
+      garminUpdateRequests.set(updateKey, now);
+      const previousPosition = participant.position;
+      const previousTrack = participant.track ? [...participant.track] : null;
+      const previousRevision = currentRecord.revision;
+      participant.position = coordinate;
+      participant.track ??= [];
+      const lastPosition = participant.track.at(-1);
+      if (!lastPosition || distanceKm(lastPosition, coordinate) > 0.005) {
+        participant.track.push(coordinate);
+        if (participant.track.length > 10_000) participant.track = participant.track.slice(-10_000);
+      }
+      currentRecord.revision += 1;
+      const revision = currentRecord.revision;
+      try {
+        await saveSharedEvents();
+      } catch {
+        participant.position = previousPosition;
+        if (previousTrack) participant.track = previousTrack;
+        else delete participant.track;
+        currentRecord.revision = previousRevision;
+        throw Object.assign(new Error("Garmin-Position konnte nicht gespeichert werden."), { status: 500 });
+      }
+      sendJson(response, 200, { revision });
+    });
     return;
   }
 
@@ -376,7 +679,11 @@ async function handleApi(request, response, pathname) {
     return;
   }
   if (request.method === "GET") {
-    sendJson(response, 200, { event: record.event, revision: record.revision });
+    sendJson(response, 200, {
+      event: record.event,
+      revision: record.revision,
+      ...(access === "view" ? {} : { personConsents: record.personIds ?? [] }),
+    });
     return;
   }
   if (request.method === "DELETE") {
@@ -384,14 +691,26 @@ async function handleApi(request, response, pathname) {
       sendJson(response, 403, { error: "Nur der Besitzer kann die Freigabe beenden." });
       return;
     }
-    sharedEvents.delete(match[1]);
-    try {
-      await saveSharedEvents();
-    } catch {
-      sharedEvents.set(match[1], record);
-      throw Object.assign(new Error("Freigabe konnte nicht beendet werden."), { status: 500 });
-    }
-    response.writeHead(204, { "Cache-Control": "no-store" }).end();
+    await serializeMutation("shared-events", async () => {
+      const currentRecord = sharedEvents.get(match[1]);
+      if (!currentRecord) {
+        sendJson(response, 404, { error: "Event nicht gefunden." });
+        return;
+      }
+      const currentAccess = getAccess(request, currentRecord);
+      if (currentAccess !== "owner" && !(currentAccess === "edit" && !currentRecord.ownerHash)) {
+        sendJson(response, 403, { error: "Nur der Besitzer kann die Freigabe beenden." });
+        return;
+      }
+      sharedEvents.delete(match[1]);
+      try {
+        await saveSharedEvents();
+      } catch {
+        sharedEvents.set(match[1], currentRecord);
+        throw Object.assign(new Error("Freigabe konnte nicht beendet werden."), { status: 500 });
+      }
+      response.writeHead(204, { "Cache-Control": "no-store" }).end();
+    });
     return;
   }
   if (request.method === "PUT") {
@@ -400,28 +719,50 @@ async function handleApi(request, response, pathname) {
       return;
     }
     const body = await readJsonBody(request);
-    if (!Number.isInteger(body.revision) || body.revision !== record.revision) {
-      sendJson(response, 409, { error: "Das Event wurde zwischenzeitlich geändert.", revision: record.revision });
-      return;
-    }
     let event;
     try {
       event = sanitizeEvent(body?.event);
-    } catch {
-      throw Object.assign(new Error("Ungültiges Event."), { status: 400 });
+    } catch (error) {
+      throw Object.assign(new Error(error.message), { status: 400 });
     }
-    const previousEvent = record.event;
-    record.event = event;
-    record.revision += 1;
-    const revision = record.revision;
-    try {
-      await saveSharedEvents();
-    } catch {
-      record.event = previousEvent;
-      record.revision -= 1;
-      throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
-    }
-    sendJson(response, 200, { revision });
+    await serializeMutation("shared-events", async () => {
+      const currentRecord = sharedEvents.get(match[1]);
+      if (!currentRecord) {
+        sendJson(response, 404, { error: "Event nicht gefunden." });
+        return;
+      }
+      const currentAccess = getAccess(request, currentRecord);
+      if (currentAccess !== "edit" && currentAccess !== "owner") {
+        sendJson(response, 403, { error: "Dieser Link erlaubt nur das Ansehen." });
+        return;
+      }
+      if (!Number.isInteger(body.revision) || body.revision !== currentRecord.revision) {
+        sendJson(response, 409, { error: "Das Event wurde zwischenzeitlich geändert.", revision: currentRecord.revision });
+        return;
+      }
+      const previousEvent = currentRecord.event;
+      const previousPersonIds = currentRecord.personIds;
+      const previousGarminTokenHashes = currentRecord.garminTokenHashes;
+      const personIds = eventPeople(event, currentRecord.personIds ?? [], body.personTokens, body.personConsents);
+      currentRecord.garminTokenHashes = normalizeGarminTokenHashes(currentRecord.garminTokenHashes);
+      for (const id of previousPersonIds ?? []) {
+        if (!personIds.includes(id)) delete currentRecord.garminTokenHashes[id];
+      }
+      currentRecord.event = event;
+      currentRecord.personIds = personIds;
+      currentRecord.revision += 1;
+      const revision = currentRecord.revision;
+      try {
+        await saveSharedEvents();
+      } catch {
+        currentRecord.event = previousEvent;
+        currentRecord.personIds = previousPersonIds;
+        currentRecord.garminTokenHashes = previousGarminTokenHashes;
+        currentRecord.revision -= 1;
+        throw Object.assign(new Error("Event konnte nicht gespeichert werden."), { status: 500 });
+      }
+      sendJson(response, 200, { revision });
+    });
     return;
   }
   response.writeHead(405, { Allow: "GET, PUT, DELETE" }).end();
@@ -481,6 +822,7 @@ const server = createServer(async (request, response) => {
   }
 });
 
+await loadPeople();
 await loadSharedEvents();
 server.listen(port, host, () => {
   console.log(`GroupTrack läuft unter http://${host}:${port}`);

@@ -40,6 +40,9 @@ const elements = {
   terrainButton: $("#terrain-button"),
 };
 let events = loadEvents();
+const PEOPLE_STORAGE_KEY = "grouptrack.people.v1";
+let peopleLoadError = false;
+let people = loadPeople();
 let activeEventId = events[0]?.id;
 let map;
 let mapReady = false;
@@ -48,6 +51,8 @@ let mapMode = null;
 let pendingPoiCoordinates = null;
 let pendingPoiEventId = null;
 let pendingPositionEventId = null;
+let personDialogEventId = null;
+let personDialogBusy = false;
 let garminTokenRequestGeneration = 0;
 let toastTimeout;
 let positionWatchId = null;
@@ -63,6 +68,10 @@ const activeEvent = () => events.find((event) => event.id === activeEventId) ?? 
 const canEditEvent = (event = activeEvent()) => event?.sharing?.role !== "viewer";
 const safeColor = (color) => /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : "#6178e5";
 const formattedDistance = (kilometres) => `${kilometres.toFixed(1)} km`;
+const makeSecret = () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+};
 
 function notify(message) {
   elements.toast.textContent = message;
@@ -85,9 +94,95 @@ function persist(event = activeEvent()) {
 }
 
 function getSharedEventData(event) {
-  const { id, sharing, ...data } = event;
+  const { id, sharing, personConsents, ...data } = event;
   return data;
 }
+
+function normalizePeople(stored) {
+  if (!Array.isArray(stored)) throw new Error("Ungültige Personenliste.");
+  return stored.filter((person) => person && /^participant-[a-f0-9-]{36}$/i.test(person.id ?? "")
+    && typeof person.name === "string").map((person) => ({
+      id: person.id,
+      name: person.name.slice(0, 48),
+      color: safePersonColor(person.color),
+      paceKmh: Number(person.paceKmh) > 0 && Number(person.paceKmh) <= 40 ? Number(person.paceKmh) : 5,
+      ...(/^[a-f0-9]{64}$/i.test(person.ownerToken ?? "") ? { ownerToken: person.ownerToken } : {}),
+    }));
+}
+
+function readStoredPeople() {
+  return normalizePeople(JSON.parse(localStorage.getItem(PEOPLE_STORAGE_KEY) ?? "[]"));
+}
+
+function loadPeople() {
+  try {
+    return readStoredPeople();
+  } catch (error) {
+    console.error("Personenliste konnte nicht geladen werden.", error);
+    peopleLoadError = true;
+    return [];
+  }
+}
+
+async function updateStoredPeople(update) {
+  if (!navigator.locks?.request) {
+    throw new Error("Die sichere tabübergreifende Personenspeicherung wird von diesem Browser nicht unterstützt.");
+  }
+  return navigator.locks.request(PEOPLE_STORAGE_KEY, async () => {
+    const latest = readStoredPeople();
+    const updated = update(latest);
+    localStorage.setItem(PEOPLE_STORAGE_KEY, JSON.stringify(updated));
+    people = updated;
+    return updated;
+  });
+}
+
+async function registerPerson(person) {
+  const response = await fetch("/api/people", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: person.id, ownerToken: person.ownerToken }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? "Personenzugang konnte nicht erstellt werden.");
+  if (result.ownerToken !== person.ownerToken) {
+    throw new Error("Der gespeicherte Personenzugang stimmt nicht überein.");
+  }
+}
+
+function safePersonColor(color) {
+  return /^#[0-9a-f]{6}$/i.test(color ?? "") ? color : "#6178e5";
+}
+
+function personTokens(event) {
+  const ids = new Set(event.participants.map((person) => person.id));
+  const consents = new Set(event.personConsents ?? []);
+  return Object.fromEntries(people.filter((person) => ids.has(person.id) && consents.has(person.id) && person.ownerToken)
+    .map((person) => [person.id, person.ownerToken]));
+}
+
+function sharedEventUpdate(event) {
+  return {
+    event: getSharedEventData(event),
+    personTokens: personTokens(event),
+    ...(event.personConsents ? { personConsents: event.personConsents } : {}),
+  };
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === PEOPLE_STORAGE_KEY) {
+    people = loadPeople();
+    if (elements.participantDialog.open) populatePersonSelect($("#person-select").value);
+  } else if (event.key === STORAGE_KEY) {
+    const selectedId = activeEventId;
+    events = loadEvents();
+    activeEventId = events.some((item) => item.id === selectedId) ? selectedId : events[0]?.id;
+    if (mapReady) {
+      renderEvents();
+      focusEvent(activeEvent());
+    }
+  }
+});
 
 function saveLocalEvents() {
   try {
@@ -111,12 +206,13 @@ async function pushSharedEvent(event) {
   const sharing = event.sharing;
   if (!sharing?.pending || !canEditEvent(event) || syncInProgress.has(sharing.id)) return;
   syncInProgress.add(sharing.id);
-  const generation = sharing.generation ?? 0;
   try {
+    const update = sharedEventUpdate(event);
+    const updateSnapshot = JSON.stringify(update);
     const response = await fetch(`/api/shared-events/${encodeURIComponent(sharing.id)}`, {
       method: "PUT",
       headers: { Authorization: "Bearer " + sharing.token, "Content-Type": "application/json" },
-      body: JSON.stringify({ event: getSharedEventData(event), revision: sharing.revision }),
+      body: JSON.stringify({ ...update, revision: sharing.revision }),
     });
     const result = await response.json();
     if (response.status === 409) {
@@ -132,9 +228,14 @@ async function pushSharedEvent(event) {
     }
     if (!response.ok) throw new Error(result.error ?? "Synchronisieren fehlgeschlagen.");
     syncRetryDelays.delete(sharing.id);
-    sharing.revision = result.revision;
-    sharing.conflict = false;
-    if (sharing.generation === generation) sharing.pending = false;
+    const current = events.find((item) => item.id === event.id && item.sharing?.id === sharing.id);
+    if (!current) return;
+    const currentSharing = current.sharing;
+    currentSharing.revision = Math.max(currentSharing.revision ?? 0, result.revision);
+    currentSharing.conflict = false;
+    const stillCurrent = JSON.stringify(sharedEventUpdate(current)) === updateSnapshot;
+    currentSharing.pending = !stillCurrent;
+    if (!stillCurrent) currentSharing.generation = (currentSharing.generation ?? 0) + 1;
     saveLocalEvents();
   } catch (error) {
     syncRetryDelays.set(sharing.id, Math.min((syncRetryDelays.get(sharing.id) ?? 2500) * 2, 60_000));
@@ -168,6 +269,7 @@ async function pollSharedEvent() {
     const updated = {
       ...result.event,
       id: event.id,
+      personConsents: result.personConsents ?? event.personConsents ?? [],
       sharing: { ...sharing, revision: result.revision, pending: false, conflict: false },
     };
     const index = events.findIndex((item) => item.id === event.id);
@@ -200,6 +302,7 @@ async function resolveSharedConflict(event, revision) {
   const updated = {
     ...latest.event,
     id: event.id,
+    personConsents: latest.personConsents ?? event.personConsents ?? [],
     sharing: { ...sharing, revision: latest.revision ?? revision, pending: false, conflict: false },
   };
   events[events.indexOf(event)] = updated;
@@ -285,10 +388,22 @@ async function shareEvent() {
     return;
   }
   try {
+    const sharedData = getSharedEventData(event);
+    const consentSnapshot = event.personConsents ?? [];
+    const snapshot = JSON.stringify({ event: sharedData, personConsents: consentSnapshot });
+    const participantIds = new Set(sharedData.participants.map((participant) => participant.id));
+    people = readStoredPeople();
+    for (const person of people.filter((item) => participantIds.has(item.id))) {
+      await registerPerson(person);
+    }
     const response = await fetch("/api/shared-events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: getSharedEventData(event) }),
+      body: JSON.stringify({
+        event: sharedData,
+        personTokens: personTokens({ ...sharedData, personConsents: consentSnapshot }),
+        personConsents: consentSnapshot,
+      }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Freigabe konnte nicht erstellt werden.");
@@ -303,8 +418,13 @@ async function shareEvent() {
       pending: false,
       generation: 0,
     };
+    if (JSON.stringify({ event: getSharedEventData(event), personConsents: event.personConsents ?? [] }) !== snapshot) {
+      event.sharing.pending = true;
+      event.sharing.generation = 1;
+    }
     saveLocalEvents();
     renderEvents();
+    if (event.sharing.pending) scheduleSharedSync(event, 0);
     showShareDialog(event.sharing);
   } catch (error) {
     notify(`Freigabe fehlgeschlagen: ${error.message}`);
@@ -346,6 +466,9 @@ async function loadSharedEventFromLink() {
     const shared = {
       ...latestEvent,
       id: previous?.id ?? makeId("shared"),
+      personConsents: keepPending
+        ? previous.personConsents ?? []
+        : result.personConsents ?? previous?.personConsents ?? [],
       sharing: {
         ...(previousOwner ? previous.sharing : {}),
         id,
@@ -439,6 +562,15 @@ function renderEvents() {
     updateButton.disabled = readOnly;
     updateButton.addEventListener("click", () => openPositionDialog(participant));
     row.append(updateButton);
+    if (people.some((person) => person.id === participant.id)) {
+      const editButton = makeElement("button", "row-action", "✎");
+      editButton.type = "button";
+      editButton.title = `${participant.name} bearbeiten`;
+      editButton.setAttribute("aria-label", editButton.title);
+      editButton.disabled = readOnly;
+      editButton.addEventListener("click", () => openPersonDialog(participant.id));
+      row.append(editButton);
+    }
     return row;
   });
   elements.participantList.replaceChildren(...participantRows);
@@ -776,30 +908,174 @@ function addSelfLocation(coordinate, event = activeEvent()) {
   return isNew;
 }
 
-function addParticipantFromForm(event) {
-  event.preventDefault();
-  if (!canEditEvent()) return;
-  const form = event.currentTarget;
+function populatePersonSelect(selectedId = "") {
+  const select = $("#person-select");
+  const options = [new Option("Neue Person", ""), ...people.map((person) => new Option(person.name, person.id))];
+  select.replaceChildren(...options);
+  select.value = selectedId;
+}
+
+function selectPerson() {
+  const selectedId = $("#person-select").value;
+  const targetEvent = events.find((item) => item.id === personDialogEventId);
+  const person = targetEvent?.participants
+    .find((item) => item.id === selectedId) ?? people.find((item) => item.id === selectedId);
+  $("#person-name").value = person?.name ?? "";
+  $("#person-pace").value = person?.paceKmh ?? 8;
+  $("#person-color").value = person?.color ?? "#6178e5";
+  $("#person-location").value = "none";
+  $("#person-garmin-consent").checked = Boolean(targetEvent?.personConsents?.includes(selectedId));
+  $("#person-token").value = "";
+  $("#person-feedback").textContent = "";
+}
+
+function openPersonDialog(id = "") {
+  if (peopleLoadError) {
+    notify("Personenliste konnte nicht geladen werden; Änderungen sind nicht möglich.");
+    return;
+  }
+  personDialogEventId = activeEvent().id;
+  populatePersonSelect(id);
+  selectPerson();
+  $("#person-endpoint").value = `${location.origin}/api/garmin-position`;
+  elements.participantDialog.showModal();
+}
+
+async function savePersonFromForm() {
+  const targetEvent = events.find((item) => item.id === personDialogEventId);
+  if (!targetEvent || !canEditEvent(targetEvent)) throw new Error("Event kann nicht bearbeitet werden.");
+  if (!$("#participant-form").reportValidity()) return null;
   const name = $("#person-name").value.trim();
+  if (!name) throw new Error("Bitte einen Namen eingeben.");
   const paceKmh = Number($("#person-pace").value);
   const color = safeColor($("#person-color").value);
   const locationChoice = $("#person-location").value;
-  const targetEvent = activeEvent();
-  const participant = { id: makeId("participant"), name, color, paceKmh, position: null, track: [] };
-  const finish = (coordinate) => {
-    if (!elements.participantDialog.open) return;
-    participant.position = coordinate;
-    targetEvent.participants.push(participant);
-    persist(targetEvent);
-    renderEvents();
-    form.reset();
-    elements.participantDialog.close();
+  const oldPerson = people.find((person) => person.id === $("#person-select").value);
+  const createPersonId = () => {
+    if (crypto.randomUUID) return `participant-${crypto.randomUUID()}`;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `participant-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   };
+  const person = {
+    id: oldPerson?.id ?? createPersonId(),
+    name, color, paceKmh,
+    ownerToken: oldPerson?.ownerToken ?? makeSecret(),
+  };
+  let coordinate;
   if (locationChoice === "gps") {
-    getCurrentLocation().then(finish).catch((error) => notify(error.message));
-    return;
+    coordinate = await getCurrentLocation();
+  } else if (locationChoice === "map") {
+    coordinate = map?.getCenter().toArray() ?? DEFAULT_CENTER;
   }
-  finish(locationChoice === "map" ? map?.getCenter().toArray() ?? DEFAULT_CENTER : null);
+  if (!elements.participantDialog.open || personDialogEventId !== targetEvent.id) return null;
+  if (!events.includes(targetEvent)) throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut speichern.");
+  await updateStoredPeople((latest) => {
+    const storedPerson = latest.find((item) => item.id === person.id);
+    return [
+      ...latest.filter((item) => item.id !== person.id),
+      { ...person, ownerToken: storedPerson?.ownerToken ?? person.ownerToken },
+    ];
+  });
+  Object.assign(person, people.find((item) => item.id === person.id));
+  if (targetEvent.sharing) await registerPerson(person);
+  if (!elements.participantDialog.open || personDialogEventId !== targetEvent.id || !events.includes(targetEvent)) {
+    throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut speichern.");
+  }
+  const grantsConsent = $("#person-garmin-consent").checked;
+  if (targetEvent.sharing && !grantsConsent) {
+    const previousRevision = targetEvent.sharing.revision;
+    const response = await fetch(
+      `/api/shared-events/${encodeURIComponent(targetEvent.sharing.id)}/person-consents/${encodeURIComponent(person.id)}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: "Bearer " + targetEvent.sharing.token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ownerToken: person.ownerToken }),
+        keepalive: true,
+      },
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? "Personenfreigabe konnte nicht widerrufen werden.");
+    const currentTarget = events.find((item) => item.id === targetEvent.id && item.sharing?.id === targetEvent.sharing.id);
+    if (currentTarget !== targetEvent) {
+      throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut speichern.");
+    }
+    const currentRevision = currentTarget.sharing.revision ?? previousRevision;
+    if (result.changed && result.revision === currentRevision + 1) {
+      currentTarget.sharing.revision = result.revision;
+    }
+  }
+  let participant = targetEvent.participants.find((item) => item.id === person.id);
+  if (!participant) {
+    participant = { id: person.id, position: null, track: [] };
+    targetEvent.participants.push(participant);
+  }
+  targetEvent.personConsents = targetEvent.personConsents ?? [];
+  targetEvent.personConsents = grantsConsent
+    ? [...new Set([...targetEvent.personConsents, person.id])]
+    : targetEvent.personConsents.filter((id) => id !== person.id);
+  Object.assign(participant, { name, color, paceKmh });
+  if (coordinate) appendPosition(participant, coordinate);
+  persist(targetEvent);
+  renderEvents();
+  populatePersonSelect(person.id);
+  $("#person-location").value = "none";
+  return person;
+}
+
+async function updatePersonToken(method) {
+  if (personDialogBusy) return;
+  const targetEventId = personDialogEventId;
+  personDialogBusy = true;
+  $("#create-person-token").disabled = true;
+  $("#revoke-person-token").disabled = true;
+  $("#person-select").disabled = true;
+  $("#person-feedback").textContent = "";
+  try {
+    if (method === "DELETE") people = readStoredPeople();
+    const person = method === "DELETE"
+      ? people.find((item) => item.id === $("#person-select").value)
+      : await savePersonFromForm();
+    if (!person) {
+      if (method === "DELETE") throw new Error("Für diese Person ist kein Token aktiv.");
+      return;
+    }
+    if (method === "POST") {
+      await registerPerson(person);
+      for (const event of events) {
+        if (event.personConsents?.includes(person.id)
+          && event.participants.some((item) => item.id === person.id)
+          && canEditEvent(event)) {
+          persist(event);
+        }
+      }
+    }
+    const response = await fetch(`/api/people/${encodeURIComponent(person.id)}/token`, {
+      method,
+      headers: { Authorization: `Bearer ${person.ownerToken}` },
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.error ?? "Token konnte nicht geändert werden.");
+    }
+    const result = method === "POST" ? await response.json() : null;
+    if (elements.participantDialog.open && $("#person-select").value === person.id) {
+      $("#person-token").value = result?.token ?? "";
+    }
+    $("#person-feedback").textContent = method === "POST" ? "Token erstellt. Kopiere ihn jetzt." : "Token widerrufen.";
+  } catch (error) {
+    $("#person-feedback").textContent = `Personenzugang: ${error.message}`;
+  } finally {
+    personDialogBusy = false;
+    $("#create-person-token").disabled = false;
+    $("#revoke-person-token").disabled = false;
+    $("#person-select").disabled = false;
+  }
 }
 
 function createNewEvent(event) {
@@ -1047,8 +1323,24 @@ elements.eventSelect.addEventListener("change", (event) => {
   focusEvent(activeEvent());
 });
 $("#new-event").addEventListener("click", () => elements.eventDialog.showModal());
-$("#add-participant").addEventListener("click", () => elements.participantDialog.showModal());
-$("#participant-form").addEventListener("submit", addParticipantFromForm);
+$("#add-participant").addEventListener("click", () => openPersonDialog());
+$("#person-select").addEventListener("change", selectPerson);
+$("#create-person-token").addEventListener("click", () => updatePersonToken("POST"));
+$("#revoke-person-token").addEventListener("click", () => updatePersonToken("DELETE"));
+$("#participant-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (personDialogBusy) return;
+  personDialogBusy = true;
+  $("#person-select").disabled = true;
+  try {
+    if (await savePersonFromForm()) elements.participantDialog.close();
+  } catch (error) {
+    $("#person-feedback").textContent = `Person konnte nicht gespeichert werden: ${error.message}`;
+  } finally {
+    personDialogBusy = false;
+    $("#person-select").disabled = false;
+  }
+});
 $("#event-form").addEventListener("submit", createNewEvent);
 $("#poi-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1129,11 +1421,18 @@ $("#revoke-share").addEventListener("click", async () => {
 document.querySelectorAll(".copy-link").forEach((button) => {
   button.addEventListener("click", async () => {
     const input = $(`#${button.dataset.copy}`);
+    if (!input.value) {
+      notify("Nichts zum Kopieren vorhanden.");
+      return;
+    }
     try {
       await navigator.clipboard.writeText(input.value);
     } catch {
       input.select();
-      document.execCommand("copy");
+      if (!document.execCommand("copy")) {
+        notify("Kopieren nicht möglich. Bitte den Text manuell kopieren.");
+        return;
+      }
     }
     notify("In die Zwischenablage kopiert.");
   });
@@ -1206,7 +1505,12 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("pagehide", stopLocationTracking);
 document.querySelectorAll("dialog").forEach((dialog) => {
   dialog.querySelectorAll('button[value="cancel"]').forEach((button) => {
-    button.addEventListener("click", () => dialog.close());
+    button.addEventListener("click", () => {
+      if (dialog !== elements.participantDialog || !personDialogBusy) dialog.close();
+    });
+  });
+  dialog.addEventListener("cancel", (event) => {
+    if (dialog === elements.participantDialog && personDialogBusy) event.preventDefault();
   });
   dialog.addEventListener("close", () => {
     if (dialog === elements.poiDialog && mapMode === "poi") setMapMode(null);
