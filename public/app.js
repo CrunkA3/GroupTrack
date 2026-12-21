@@ -466,7 +466,9 @@ async function loadSharedEventFromLink() {
     const shared = {
       ...latestEvent,
       id: previous?.id ?? makeId("shared"),
-      personConsents: result.personConsents ?? previous?.personConsents ?? [],
+      personConsents: keepPending
+        ? previous.personConsents ?? []
+        : result.personConsents ?? previous?.personConsents ?? [],
       sharing: {
         ...(previousOwner ? previous.sharing : {}),
         id,
