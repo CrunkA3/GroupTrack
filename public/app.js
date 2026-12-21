@@ -1000,8 +1000,11 @@ async function savePersonFromForm() {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Personenfreigabe konnte nicht widerrufen werden.");
     const currentTarget = events.find((item) => item.id === targetEvent.id && item.sharing?.id === targetEvent.sharing.id);
-    const currentRevision = currentTarget?.sharing.revision ?? previousRevision;
-    if (result.changed && result.revision === currentRevision + 1 && currentTarget) {
+    if (currentTarget !== targetEvent) {
+      throw new Error("Das Event wurde zwischenzeitlich aktualisiert. Bitte erneut speichern.");
+    }
+    const currentRevision = currentTarget.sharing.revision ?? previousRevision;
+    if (result.changed && result.revision === currentRevision + 1) {
       currentTarget.sharing.revision = result.revision;
     }
   }
