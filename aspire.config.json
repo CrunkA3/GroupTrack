@@ -1,0 +1,8 @@
+{
+  "appHost": {
+    "path": "GroupTrack.AppHost/GroupTrack.AppHost.csproj"
+  },
+  "sdk": {
+    "version": "17.0.2"
+  }
+}

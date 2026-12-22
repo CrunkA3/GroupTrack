@@ -1,0 +1,297 @@
+﻿@page "/Account/Manage/ApiTokens"
+@rendermode InteractiveServer
+@attribute [Authorize]
+
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
+@using GroupTrack.Web.Data
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.FluentUI.AspNetCore.Components
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IServiceScopeFactory ScopeFactory
+
+<div style="max-width: 1000px;">
+
+    <h2>API-Tokens</h2>
+
+    <p>
+        Erstelle persönliche API-Tokens für externe Anwendungen.
+        Tokens bleiben gültig, bis du sie widerrufst.
+    </p>
+
+    @if (!string.IsNullOrEmpty(error))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error">
+            @error
+        </FluentMessageBar>
+    }
+
+    @if (!string.IsNullOrEmpty(createdToken))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Success">
+            <strong>API-Token erfolgreich erstellt!</strong>
+        </FluentMessageBar>
+
+        <FluentCard Style="margin-top: 16px; margin-bottom: 24px;">
+
+            <h4>Neuer API-Token</h4>
+
+            <p>
+                Kopiere diesen Token jetzt.
+                Er wird anschließend nicht erneut angezeigt.
+            </p>
+
+            <FluentTextArea Value="@createdToken"
+                            ReadOnly="true"
+                            Rows="3"
+                            Style="width: 100%;" />
+
+            <div style="margin-top: 16px;">
+                <FluentButton Appearance="ButtonAppearance.Subtle"
+                              OnClick="HideToken">
+                    Token ausblenden
+                </FluentButton>
+            </div>
+
+        </FluentCard>
+    }
+
+    <FluentCard Style="margin-top: 24px; margin-bottom: 32px;">
+
+        <h3>Neuen API-Token erstellen</h3>
+
+        <div style="margin-top: 16px; margin-bottom: 20px;">
+
+            <FluentTextInput Label="Bezeichnung"
+                             Placeholder="z. B. Home Assistant"
+                             MaxLength="100"
+                             @bind-Value="newTokenName"
+                             Style="width: 100%;" />
+
+        </div>
+
+        <FluentButton Appearance="ButtonAppearance.Primary"
+                      Disabled="@isBusy"
+                      OnClick="CreateTokenAsync">
+
+            @if (isBusy)
+            {
+                <FluentSpinner />
+                <span>Bitte warten...</span>
+            }
+            else
+            {
+                <span>Token erstellen</span>
+            }
+
+        </FluentButton>
+
+    </FluentCard>
+
+    <h3>Vorhandene Tokens</h3>
+
+    @if (tokens.Count == 0)
+    {
+        <FluentCard Style="margin-top: 16px;">
+
+            <p>Keine API-Tokens vorhanden.</p>
+
+        </FluentCard>
+    }
+    else
+    {
+        <FluentCard Style="margin-top: 16px;">
+
+            <FluentDataGrid TGridItem="ApiToken"
+                            Items="@tokens.AsQueryable()"
+                            Style="width: 100%;">
+
+                <PropertyColumn Property="@(token => token.Name)"
+                                Title="Name" />
+
+                <TemplateColumn Title="Erstellt">
+                    @context.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+                </TemplateColumn>
+
+                <TemplateColumn Title="Letzte Nutzung">
+                    @context.LastUsedAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+                </TemplateColumn>
+
+                <TemplateColumn Title="Status">
+
+                    @if (context.RevokedAt is null)
+                    {
+                        <FluentBadge Content="Aktiv"
+                                     Appearance="BadgeAppearance.Tint"
+                                     Color="BadgeColor.Success" />
+                    }
+                    else
+                    {
+                        <FluentBadge Content="Widerrufen"
+                                     Appearance="BadgeAppearance.Tint"
+                                     Color="BadgeColor.Subtle" />
+                    }
+
+                </TemplateColumn>
+
+                <TemplateColumn Title="Aktionen">
+
+                    @if (context.RevokedAt is null)
+                    {
+                        <FluentButton Appearance="ButtonAppearance.Subtle"
+                                      Disabled="@isBusy"
+                                      OnClick="@(() => RevokeTokenAsync(context.Id))">
+
+                            Widerrufen
+
+                        </FluentButton>
+                    }
+
+                </TemplateColumn>
+
+            </FluentDataGrid>
+
+        </FluentCard>
+    }
+
+</div>
+
+@code {
+
+    private List<ApiToken> tokens = [];
+
+    private string newTokenName = "";
+
+    private string? createdToken;
+
+    private string? error;
+
+    private bool isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTokensAsync();
+    }
+
+    private async Task<string> GetUserIdAsync()
+    {
+        var state = await AuthStateProvider
+            .GetAuthenticationStateAsync();
+
+        var user = state.User;
+
+        if (user.Identity?.IsAuthenticated != true)
+            throw new UnauthorizedAccessException();
+
+        return user.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? throw new UnauthorizedAccessException();
+    }
+
+    private async Task LoadTokensAsync()
+    {
+        try
+        {
+            var userId = await GetUserIdAsync();
+
+            using var scope = ScopeFactory.CreateScope();
+
+            var service = scope.ServiceProvider
+                .GetRequiredService<ApiTokenService>();
+
+            tokens = await service.GetTokensAsync(userId);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            error = "Bitte melde dich erneut an.";
+        }
+    }
+
+    private async Task CreateTokenAsync()
+    {
+        if (isBusy)
+            return;
+
+        if (string.IsNullOrWhiteSpace(newTokenName))
+        {
+            error = "Bitte eine Bezeichnung eingeben.";
+            return;
+        }
+
+        isBusy = true;
+        error = null;
+        createdToken = null;
+
+        try
+        {
+            var userId = await GetUserIdAsync();
+
+            using var scope = ScopeFactory.CreateScope();
+
+            var service = scope.ServiceProvider
+                .GetRequiredService<ApiTokenService>();
+
+            createdToken = await service.CreateAsync(
+                userId,
+                newTokenName.Trim());
+
+            newTokenName = "";
+
+            tokens = await service.GetTokensAsync(userId);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            error = "Bitte melde dich erneut an.";
+        }
+        catch (Exception)
+        {
+            error = "Der Token konnte nicht erstellt werden.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task RevokeTokenAsync(Guid tokenId)
+    {
+        if (isBusy)
+            return;
+
+        isBusy = true;
+        error = null;
+
+        try
+        {
+            var userId = await GetUserIdAsync();
+
+            using var scope = ScopeFactory.CreateScope();
+
+            var service = scope.ServiceProvider
+                .GetRequiredService<ApiTokenService>();
+
+            await service.RevokeAsync(tokenId, userId);
+
+            tokens = await service.GetTokensAsync(userId);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            error = "Bitte melde dich erneut an.";
+        }
+        catch (Exception)
+        {
+            error = "Der Token konnte nicht widerrufen werden.";
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void HideToken()
+    {
+        createdToken = null;
+    }
+}

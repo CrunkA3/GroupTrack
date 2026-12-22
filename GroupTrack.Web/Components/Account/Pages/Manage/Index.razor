@@ -1,0 +1,111 @@
+﻿@page "/Account/Manage"
+
+@using System.ComponentModel.DataAnnotations
+@using GroupTrack.Web.Data
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+@inject ApplicationDbContext DbContext
+
+<PageTitle>Profile</PageTitle>
+
+<h3>Profile</h3>
+<StatusMessage />
+
+<FluentGrid>
+    <FluentGridItem xs="12" sm="6">
+        <EditForm Model="Input" FormName="profile" OnValidSubmit="OnValidSubmitAsync" method="post">
+            <DataAnnotationsValidator />
+            <FluentValidationSummary class="text-danger" role="alert" />
+            <FluentTextInput Value="@username" Placeholder="Please choose your username." Disabled="true" Label="Username" Appearance="TextInputAppearance.FilledDarker" Style="width: 100%" />
+            <FluentTextInput Name="Input.PhoneNumber" @bind-Value="Input.PhoneNumber" Placeholder="Please enter your phone number." Label="Phone number" Style="width: 100%" />
+            <FluentTextInput Name="Input.DisplayName" @bind-Value="Input.DisplayName" Placeholder="Bitte gib einen Anzeigenamen ein" Label="Anzeigename" Style="width: 100%" />
+            <FluentTextInput Name="Input.ShortName" @bind-Value="Input.ShortName" Placeholder="Bitte gib einen Kurznamen ein" Label="Kurzname" Style="width: 100%" />
+            @* <FluentValidationMessage For="() => Input.PhoneNumber" class="text-danger" /> *@
+            <p style="margin-top: 10px; text-align: end;">
+                <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary">Save</FluentButton>
+            </p>
+        </EditForm>
+    </FluentGridItem>
+</FluentGrid>
+
+@code {
+    private ApplicationUser? user;
+    private string? username;
+    private string? phoneNumber;
+    private string? displayName;
+    private string? shortName;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        username = await UserManager.GetUserNameAsync(user);
+        phoneNumber = await UserManager.GetPhoneNumberAsync(user);
+        displayName ??= user.DisplayName;
+        shortName ??= user.ShortName;
+
+        Input.PhoneNumber ??= phoneNumber;
+        Input.DisplayName ??= displayName;
+        Input.ShortName ??= shortName;
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        if (Input.PhoneNumber != phoneNumber)
+        {
+            var setPhoneResult = await UserManager.SetPhoneNumberAsync(user, Input.PhoneNumber);
+            if (!setPhoneResult.Succeeded)
+            {
+                RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to set phone number.", HttpContext);
+                return;
+            }
+        }
+
+        if (Input.DisplayName != displayName || Input.ShortName != shortName)
+        {
+            await DbContext.Users
+                .Where(u => u.Id == user.Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(u => u.DisplayName, Input.DisplayName).SetProperty(u => u.ShortName, Input.ShortName));
+        }
+
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToCurrentPageWithStatus("Your profile has been updated", HttpContext);
+    }
+
+    private sealed class InputModel
+    {
+        [Phone]
+        [Display(Name = "Phone number")]
+        public string? PhoneNumber { get; set; }
+
+        [Length(3, 50), Display(Name = "Anzeigename")]
+        public string? DisplayName { get; set; }
+        
+        [Length(1, 3), Display(Name = "Kurzname")]
+        public string? ShortName { get; set; }
+
+    }
+}

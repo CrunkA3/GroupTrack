@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="GroupTrack.AppHost/GroupTrack.AppHost.csproj" />
+  <Project Path="GroupTrack.ServiceDefaults/GroupTrack.ServiceDefaults.csproj" />
+  <Project Path="GroupTrack.Tests/GroupTrack.Tests.csproj" />
+  <Project Path="GroupTrack.Web/GroupTrack.Web.csproj" />
+</Solution>
