@@ -1,8 +1,6 @@
 services:
-  blazor:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  web:
+    image: crunka3/grouptrack:latest
     container_name: grouptrack-web
     restart: unless-stopped
     ports:
@@ -21,7 +19,7 @@ services:
         condition: service_healthy
 
   sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2025-latest
     container_name: grouptrack-db
     restart: unless-stopped
 
