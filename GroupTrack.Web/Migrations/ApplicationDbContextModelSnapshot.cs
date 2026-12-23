@@ -17,7 +17,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222162412_extend-user-name";
+    public override string LastMigrationId => "20261223182047_add-events";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -139,6 +139,132 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("[NormalizedUserName] IS NOT NULL");
 
                 b.ToTable("AspNetUsers");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.Event", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("EndDate")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTimeOffset>("StartDate")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.ToTable("Events");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventAcl", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("AccessLevel")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("EventId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId");
+
+                b.HasIndex("EventId", "UserId")
+                    .IsUnique();
+
+                b.ToTable("EventAcls");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventParticipant", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("EventRouteId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("UserId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId");
+
+                b.HasIndex("EventRouteId", "UserId")
+                    .IsUnique();
+
+                b.ToTable("EventParticipants");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventRoute", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("EndDate")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("EventId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<DateTimeOffset>("StartDate")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EventId", "Name")
+                    .IsUnique();
+
+                b.ToTable("EventRoutes");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventRoutePoint", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<float?>("Altitude")
+                    .HasColumnType("real");
+
+                b.Property<Guid>("EventRouteId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<float>("Latitude")
+                    .HasColumnType("real");
+
+                b.Property<float>("Longitude")
+                    .HasColumnType("real");
+
+                b.Property<int>("Sequene")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EventRouteId", "Sequene")
+                    .IsUnique();
+
+                b.ToTable("EventRoutePoints");
             });
 
         modelBuilder.Entity("GroupTrack.Web.Data.PositionData", b =>
@@ -367,6 +493,66 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("User");
             });
 
+        modelBuilder.Entity("GroupTrack.Web.Data.EventAcl", b =>
+            {
+                b.HasOne("GroupTrack.Web.Data.Event", "Event")
+                    .WithMany()
+                    .HasForeignKey("EventId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("GroupTrack.Web.Data.ApplicationUser", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Event");
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventParticipant", b =>
+            {
+                b.HasOne("GroupTrack.Web.Data.EventRoute", "EventRoute")
+                    .WithMany("Participants")
+                    .HasForeignKey("EventRouteId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("GroupTrack.Web.Data.ApplicationUser", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("EventRoute");
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventRoute", b =>
+            {
+                b.HasOne("GroupTrack.Web.Data.Event", "Event")
+                    .WithMany("Routes")
+                    .HasForeignKey("EventId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Event");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventRoutePoint", b =>
+            {
+                b.HasOne("GroupTrack.Web.Data.EventRoute", "EventRoute")
+                    .WithMany("RoutePoints")
+                    .HasForeignKey("EventRouteId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("EventRoute");
+            });
+
         modelBuilder.Entity("GroupTrack.Web.Data.PositionData", b =>
             {
                 b.HasOne("GroupTrack.Web.Data.ApplicationUser", "User")
@@ -436,6 +622,18 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.Event", b =>
+            {
+                b.Navigation("Routes");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.EventRoute", b =>
+            {
+                b.Navigation("Participants");
+
+                b.Navigation("RoutePoints");
             });
 #pragma warning restore 612, 618
     }

@@ -10,6 +10,13 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<PositionData> PositionData => Set<PositionData>();
 
 
+    public DbSet<Event> Events => Set<Event>();
+    public DbSet<EventRoute> EventRoutes => Set<EventRoute>();
+    public DbSet<EventRoutePoint> EventRoutePoints => Set<EventRoutePoint>();
+    public DbSet<EventAcl> EventAcls => Set<EventAcl>();
+    public DbSet<EventParticipant> EventParticipants => Set<EventParticipant>();
+
+
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -59,5 +66,47 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+
+        builder.Entity<EventAcl>(entity =>
+        {
+            entity.HasOne(e => e.Event)
+                .WithMany()
+                .HasForeignKey(e => e.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<EventParticipant>(entity =>
+        {
+            entity.HasOne(e => e.EventRoute)
+                .WithMany(e => e.Participants)
+                .HasForeignKey(e => e.EventRouteId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<EventRoute>(entity =>
+        {
+            entity.HasOne(e => e.Event)
+                .WithMany(e => e.Routes)
+                .HasForeignKey(e => e.EventId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<EventRoutePoint>(entity =>
+        {
+            entity.HasOne(e => e.EventRoute)
+                .WithMany(e => e.RoutePoints)
+                .HasForeignKey(e => e.EventRouteId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
     }
 }
