@@ -80,6 +80,8 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
 
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
+builder.Services.AddLocalization();
+
 builder.Services.AddOutputCache();
 
 var app = builder.Build();
@@ -119,5 +121,9 @@ app.MapDefaultEndpoints();
 app.MapAdditionalIdentityEndpoints();
 
 app.MapPositionEndpoints();
+
+app.UseRequestLocalization(new RequestLocalizationOptions()
+    .AddSupportedCultures(["en-US", "de-DE"])
+    .AddSupportedUICultures(["en-US", "de-DE"]));
 
 app.Run();
