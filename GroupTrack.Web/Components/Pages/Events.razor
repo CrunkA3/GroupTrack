@@ -1,0 +1,112 @@
+﻿@page "/events"
+
+@using GroupTrack.Web.Data
+@using GroupTrack.Web.Components.Dialogs
+
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+
+@rendermode InteractiveServer
+
+<PageTitle>Events</PageTitle>
+
+<h3>Events</h3>
+<FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" @onclick="CreateNewEvent">Neues Event</FluentButton>
+
+
+
+<FluentGrid Spacing="2">
+    @if (events is null)
+    {
+        <FluentGridItem Xs="12" Sm="6" Lg="3" Xl="2">
+            <FluentSkeleton Height="200px" />
+        </FluentGridItem>
+    }
+    else
+    {
+        foreach (var e in events)
+        {
+            <FluentGridItem Xs="12" Sm="6" Lg="3" Xl="2">
+                <FluentCard>
+                    <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2">
+                        <FluentStack>
+                            <FluentIcon Icon="Icons.Regular.Size32.Calendar" />
+
+                            <FluentStack Orientation="Orientation.Vertical"
+                                         VerticalGap="0px">
+                                <FluentText Weight="TextWeight.Semibold">@e.Name</FluentText>
+
+                                <FluentText Size="TextSize.Size200"
+                                            Color="@Color.Custom"
+                                            CustomColor="@SystemColors.Neutral.Foreground3">
+                                    @e.StartDate
+                                </FluentText>
+                            </FluentStack>
+                        </FluentStack>
+                    </FluentStack>
+                </FluentCard>
+            </FluentGridItem>
+        }
+    }
+</FluentGrid>
+
+
+
+
+
+
+
+@code {
+    private List<Event>? _events;
+
+    private IQueryable<Event>? events => _events?.AsQueryable();
+
+
+
+    protected override Task OnInitializedAsync()
+    {
+        _events = DbContext.Events.ToList();
+        return base.OnInitializedAsync();
+    }
+
+
+
+    private async Task CreateNewEvent()
+    {
+        var newEvent = new EventDialog.EventInput
+        {
+            Name = "Neues Event",
+            StartDate = DateOnly.FromDateTime(DateTime.Now),
+            EndDate = DateOnly.FromDateTime(DateTime.Now.AddHours(12)),
+            StartTime = TimeOnly.FromDateTime(DateTime.Now),
+            EndTime = TimeOnly.FromDateTime(DateTime.Now.AddHours(12))
+        };
+
+        var result = await DialogService.ShowDrawerAsync<EventDialog>(options =>
+       {
+           options.Modal = true;
+           options.Alignment = DialogAlignment.End;
+           options.Size = DialogSize.Medium;
+
+           options.Parameters.Add("newEvent", newEvent);
+           options.Footer.SecondaryAction.ShortCut = "Ctrl+Enter";
+       });
+
+
+
+        if (!result.Cancelled)
+        {
+            // Save the new event to the database
+            Event newDbEvent = new Event
+            {
+                Name = newEvent.Name!,
+                StartDate = new DateTimeOffset(newEvent.StartDate.Value.ToDateTime(newEvent.StartTime.Value), TimeSpan.FromHours(0)),
+                EndDate = new DateTimeOffset(newEvent.EndDate.Value.ToDateTime(newEvent.EndTime.Value), TimeSpan.FromHours(0)),
+            };
+            DbContext.Events.Add(newDbEvent);
+            await DbContext.SaveChangesAsync();
+            // Refresh the events list
+            _events?.Add(newDbEvent);
+        }
+    }
+}

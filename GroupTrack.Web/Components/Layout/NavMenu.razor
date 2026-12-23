@@ -8,6 +8,7 @@
     <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())" IconActive="@(new Icons.Filled.Size20.Home())">Home</FluentNavItem>
     <AuthorizeView>
         <Authorized>
+            <FluentNavItem Href="Events" IconRest="@(new Icons.Regular.Size20.Calendar())" IconActive="@(new Icons.Filled.Size20.Calendar())">Events</FluentNavItem>
             <FluentNavItem Href="Account/Manage" IconRest="@(new Icons.Regular.Size20.Person())" IconActive="@(new Icons.Filled.Size20.Person())">@context.User.Identity?.Name</FluentNavItem>
             <form action="Account/Logout" method="post">
                 <AntiforgeryToken />

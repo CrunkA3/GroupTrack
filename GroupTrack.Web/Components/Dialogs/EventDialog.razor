@@ -1,0 +1,76 @@
+﻿@inherits FluentDialogInstance
+
+@using System.ComponentModel.DataAnnotations
+@using GroupTrack.Web.Data
+
+<FluentDialogBody>
+    @if (newEvent is null)
+    {
+        <FluentText>Loading...</FluentText>
+    }
+    else
+    {
+        <FluentTextInput Label="Name" @bind-Value="@newEvent.Name" Style="max-width: 100%;" />
+
+        <FluentDatePicker Label="Start Date" @bind-Value="@newEvent.StartDate" Style="max-width: 100%;" />
+        <FluentTimePicker Label="Start Time" @bind-Value="@newEvent.StartTime" Style="max-width: 100%;" />
+
+        <FluentDatePicker Label="End Date" @bind-Value="@newEvent.EndDate" Style="max-width: 100%;" MinDate="@newEvent.StartDate" />
+        <FluentTimePicker Label="End Time" @bind-Value="@newEvent.EndTime" Style="max-width: 100%;" />
+    }
+</FluentDialogBody>
+
+@code {
+    // A simple type is not updatable
+    [Parameter]
+    public EventInput? newEvent { get; set; }
+
+
+
+
+
+    // Handle the action click
+    protected override async Task OnActionClickedAsync(bool primary)
+    {
+        if (primary)
+        {
+            if (newEvent is null)
+            {
+                //TODO: Fehlermeldung
+                return;
+            }
+
+            //TODO: Validation
+
+
+            await DialogInstance.CloseAsync(newEvent);
+        }
+        else
+        {
+            await DialogInstance.CancelAsync();
+        }
+    }
+
+
+
+    public class EventInput
+    {
+        [Required, Length(3, 50)]
+        public string? Name { get; set; }
+
+        [Required]
+        public DateOnly? StartDate { get; set; }
+
+        [Required]
+        public DateOnly? EndDate { get; set; }
+
+        [Required]
+        public TimeOnly? StartTime { get; set; }
+
+        [Required]
+        public TimeOnly? EndTime { get; set; }
+
+
+        public IEnumerable<EventRoute> Routes { get; set; } = null!;
+    }
+}

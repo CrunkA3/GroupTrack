@@ -21,3 +21,5 @@ public class Event
 
     public IEnumerable<EventRoute> Routes { get; set; } = null!;
 }
+
+

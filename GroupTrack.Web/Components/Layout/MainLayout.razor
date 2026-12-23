@@ -3,7 +3,7 @@
 <FluentLayout>
     <FluentLayoutItem Area="LayoutArea.Header">
         <FluentLayoutHamburger />
-         GroupTrack
+        GroupTrack
     </FluentLayoutItem>
     <FluentLayoutItem Area="LayoutArea.Navigation">
         <NavMenu />
@@ -14,10 +14,13 @@
         </div>
     </FluentLayoutItem>
 
-@*     <FluentLayoutItem Area="LayoutArea.Footer">
+    @*     <FluentLayoutItem Area="LayoutArea.Footer">
         <div style="display: flex">
         </div>
     </FluentLayoutItem> *@
+
+    <FluentProviders @rendermode="InteractiveServer">
+    </FluentProviders>
 </FluentLayout>
 
 <div id="blazor-error-ui" data-nosnippet>
