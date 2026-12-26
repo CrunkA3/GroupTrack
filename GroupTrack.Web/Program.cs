@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Localization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
 
@@ -122,8 +123,15 @@ app.MapAdditionalIdentityEndpoints();
 
 app.MapPositionEndpoints();
 
-app.UseRequestLocalization(new RequestLocalizationOptions()
-    .AddSupportedCultures(["en-US", "de-DE"])
-    .AddSupportedUICultures(["en-US", "de-DE"]));
+var supportedCultures = new[] { "en-US", "de-DE" };
+var localizationOptions = new RequestLocalizationOptions()
+    .SetDefaultCulture(supportedCultures[0])
+    .AddSupportedCultures(supportedCultures)
+    .AddSupportedUICultures(supportedCultures);
+
+
+localizationOptions.RequestCultureProviders.Insert(0, new AcceptLanguageHeaderRequestCultureProvider());
+
+app.UseRequestLocalization(localizationOptions);
 
 app.Run();

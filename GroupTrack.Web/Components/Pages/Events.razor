@@ -10,10 +10,12 @@
 
 <PageTitle>Events</PageTitle>
 
-<h3>Events</h3>
-<FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" @onclick="CreateNewEvent">Neues Event</FluentButton>
 
-
+<FluentStack HorizontalGap="2">
+    <h3>Events</h3>
+    <FluentSpacer />
+    <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" @onclick="CreateNewEvent">Neues Event</FluentButton>
+</FluentStack>
 
 <FluentGrid Spacing="2">
     @if (events is null)
@@ -27,7 +29,7 @@
         foreach (var e in events)
         {
             <FluentGridItem Xs="12" Sm="6" Lg="3" Xl="2">
-                <FluentCard>
+                <FluentCard OnClick="@(() => EditEvent(e))">
                     <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2">
                         <FluentStack>
                             <FluentIcon Icon="Icons.Regular.Size32.Calendar" />
@@ -39,7 +41,7 @@
                                 <FluentText Size="TextSize.Size200"
                                             Color="@Color.Custom"
                                             CustomColor="@SystemColors.Neutral.Foreground3">
-                                    @e.StartDate
+                                    @e.StartDate.ToString("f")
                                 </FluentText>
                             </FluentStack>
                         </FluentStack>
@@ -59,7 +61,7 @@
 @code {
     private List<Event>? _events;
 
-    private IQueryable<Event>? events => _events?.AsQueryable();
+    private IQueryable<Event>? events => _events?.AsQueryable().OrderBy(e => e.StartDate);
 
 
 
@@ -83,30 +85,63 @@
         };
 
         var result = await DialogService.ShowDrawerAsync<EventDialog>(options =>
-       {
-           options.Modal = true;
-           options.Alignment = DialogAlignment.End;
-           options.Size = DialogSize.Medium;
+        {
+            options.Modal = true;
+            options.Alignment = DialogAlignment.End;
+            options.Size = DialogSize.Medium;
 
-           options.Parameters.Add("newEvent", newEvent);
-           options.Footer.SecondaryAction.ShortCut = "Ctrl+Enter";
-       });
-
+            options.Parameters.Add("newEvent", newEvent);
+            options.Footer.SecondaryAction.ShortCut = "Ctrl+Enter";
+        });
 
 
         if (!result.Cancelled)
         {
+            var tz = TimeZoneInfo.Local;
+
             // Save the new event to the database
             Event newDbEvent = new Event
             {
                 Name = newEvent.Name!,
-                StartDate = new DateTimeOffset(newEvent.StartDate.Value.ToDateTime(newEvent.StartTime.Value), TimeSpan.FromHours(0)),
-                EndDate = new DateTimeOffset(newEvent.EndDate.Value.ToDateTime(newEvent.EndTime.Value), TimeSpan.FromHours(0)),
+                StartDate = new DateTimeOffset(newEvent.StartDate.Value.ToDateTime(newEvent.StartTime.Value), tz.BaseUtcOffset),
+                EndDate = new DateTimeOffset(newEvent.EndDate.Value.ToDateTime(newEvent.EndTime.Value), tz.BaseUtcOffset),
             };
             DbContext.Events.Add(newDbEvent);
             await DbContext.SaveChangesAsync();
             // Refresh the events list
             _events?.Add(newDbEvent);
+        }
+    }
+
+    private async Task EditEvent(Event e)
+    {
+        var editEvent = new EventDialog.EventInput
+        {
+            Name = e.Name,
+            StartDate = DateOnly.FromDateTime(e.StartDate.DateTime),
+            EndDate = DateOnly.FromDateTime(e.EndDate.DateTime),
+            StartTime = TimeOnly.FromDateTime(e.StartDate.DateTime),
+            EndTime = TimeOnly.FromDateTime(e.EndDate.DateTime)
+        };
+
+        var result = await DialogService.ShowDrawerAsync<EventDialog>(options =>
+        {
+            options.Modal = true;
+            options.Alignment = DialogAlignment.End;
+            options.Size = DialogSize.Medium;
+            options.Parameters.Add("Input", editEvent);
+            options.Footer.SecondaryAction.ShortCut = "Ctrl+Enter";
+        });
+
+        if (!result.Cancelled)
+        {
+            var tz = TimeZoneInfo.Local;
+            // Update the event in the database
+            e.Name = editEvent.Name!;
+            e.StartDate = new DateTimeOffset(editEvent.StartDate.Value.ToDateTime(editEvent.StartTime.Value), tz.BaseUtcOffset);
+            e.EndDate = new DateTimeOffset(editEvent.EndDate.Value.ToDateTime(editEvent.EndTime.Value), tz.BaseUtcOffset);
+            DbContext.Events.Update(e);
+            await DbContext.SaveChangesAsync();
         }
     }
 }
