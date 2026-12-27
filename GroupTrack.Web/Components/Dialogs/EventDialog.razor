@@ -2,6 +2,12 @@
 
 @using System.ComponentModel.DataAnnotations
 @using GroupTrack.Web.Data
+@using GroupTrack.Web.Helper
+@using GroupTrack.Web.Validation
+@using Microsoft.EntityFrameworkCore
+
+@inject ApplicationDbContext DbContext
+
 
 <FluentDialogBody>
     @if (Input is null)
@@ -10,13 +16,30 @@
     }
     else
     {
-        <FluentTextInput Label="Name" @bind-Value="@Input.Name" Style="max-width: 100%;" />
+        <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+            <FluentTextInput Label="Name" Value="@Input.Name" Style="max-width: 100%;"
+                             ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
+                             Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
 
-        <FluentDatePicker Label="Start Date" @bind-Value="@Input.StartDate" Style="max-width: 100%;" />
-        <FluentTimePicker Label="Start Time" @bind-Value="@Input.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+            <FluentDatePicker Label="Start Date" @bind-Value="@Input.StartDate" Style="max-width: 100%;" />
+            <FluentTimePicker Label="Start Time" @bind-Value="@Input.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
 
-        <FluentDatePicker Label="End Date" @bind-Value="@Input.EndDate" Style="max-width: 100%;" MinDate="@Input.StartDate" />
-        <FluentTimePicker Label="End Time" @bind-Value="@Input.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+            <FluentDatePicker Label="End Date" @bind-Value="@Input.EndDate" Style="max-width: 100%;" MinDate="@Input.StartDate" />
+            <FluentTimePicker Label="End Time" @bind-Value="@Input.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+
+            <FluentDivider />
+
+            <FluentStack Orientation="Orientation.Horizontal">
+                <FluentText>Routes</FluentText>
+                <FluentSpacer />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" @onclick="@(() => Input.Routes.Add(new EventRouteItem.EventRouteInput()))">Add Route</FluentButton>
+            </FluentStack>
+
+            @foreach (var route in Input.Routes)
+            {
+                <EventRouteItem Route="@route" />
+            }
+        </FluentStack>
     }
 </FluentDialogBody>
 
@@ -24,6 +47,35 @@
     // A simple type is not updatable
     [Parameter]
     public EventInput? Input { get; set; }
+
+
+    private FluentValidationResult nameValidationResult = new();
+
+
+
+    private async Task NameChanged(string value)
+    {
+        if (Input is null)
+        {
+            return;
+        }
+
+        var result = await DbContext.UpdatePropertyAsync<EventInput, Event, string>(
+                Input,
+                value,
+                x => x.Name,
+                x => x.Name,
+                x => x.Id == Input.Id,
+                nameValidationResult);
+
+        if (result)
+        {
+            nameValidationResult.SetValidationResult(new[] { "Event name updated successfully." }, MessageState.Success);
+            StateHasChanged();
+            await Task.Delay(2000);
+            nameValidationResult.ResetValidationResult();
+        }
+    }
 
 
 
@@ -34,15 +86,6 @@
     {
         if (primary)
         {
-            if (Input is null)
-            {
-                //TODO: Fehlermeldung
-                return;
-            }
-
-            //TODO: Validation
-
-
             await DialogInstance.CloseAsync(Input);
         }
         else
@@ -55,7 +98,9 @@
 
     public class EventInput
     {
-        [Required, Length(3, 50)]
+        public required Guid Id { get; set; }
+
+        [Required, StringLength(50, MinimumLength = 3)]
         public string? Name { get; set; }
 
         [Required]
@@ -71,6 +116,6 @@
         public TimeOnly? EndTime { get; set; }
 
 
-        public IEnumerable<EventRoute> Routes { get; set; } = null!;
+        public List<EventRouteItem.EventRouteInput> Routes { get; } = [];
     }
 }

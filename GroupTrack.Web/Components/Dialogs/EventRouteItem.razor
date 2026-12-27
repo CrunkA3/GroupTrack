@@ -1,0 +1,56 @@
+﻿@using System.ComponentModel.DataAnnotations
+
+@if (Route is null)
+{
+    <FluentText>Loading...</FluentText>
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2">
+        <FluentTextInput Label="Route Name" @bind-Value="@Route.Name" Style="max-width: 100%;" />
+        <FluentDatePicker Label="Route Start Date" @bind-Value="@Route.StartDate" Style="max-width: 100%;" />
+        <FluentTimePicker Label="Route Start Time" @bind-Value="@Route.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+        <FluentDatePicker Label="Route End Date" @bind-Value="@Route.EndDate" Style="max-width: 100%;" MinDate="@Route.StartDate" />
+        <FluentTimePicker Label="Route End Time" @bind-Value="@Route.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+    </FluentStack>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public EventRouteInput? Route { get; set; }
+
+
+
+
+
+    public class EventRouteInput
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+
+        [Required, StringLength(50, MinimumLength = 3)]
+        public string? Name { get; set; }
+        [Required]
+        public DateOnly? StartDate { get; set; }
+        [Required]
+        public DateOnly? EndDate { get; set; }
+        [Required]
+        public TimeOnly? StartTime { get; set; }
+        [Required]
+        public TimeOnly? EndTime { get; set; }
+
+        public List<EventRoutePointInput> Points { get; } = [];
+    }
+
+
+
+    public class EventRoutePointInput
+    {
+        [Required]
+        public required float Longitude { get; set; }
+
+        [Required]
+        public required float Latitude { get; set; }
+
+        public float? Altitude { get; set; }
+    }
+}

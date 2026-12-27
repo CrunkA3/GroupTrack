@@ -65,58 +65,41 @@
 
 
 
-    protected override Task OnInitializedAsync()
+    protected override async Task OnInitializedAsync()
     {
-        _events = DbContext.Events.ToList();
-        return base.OnInitializedAsync();
+        await LoadEventsAsync();
+        await base.OnInitializedAsync();
     }
 
+
+    private async Task LoadEventsAsync()
+    {
+        _events = DbContext.Events.ToList();
+    }
 
 
     private async Task CreateNewEvent()
     {
-        var newEvent = new EventDialog.EventInput
+        var newEvent = new Event
         {
             Name = "Neues Event",
-            StartDate = DateOnly.FromDateTime(DateTime.Now),
-            EndDate = DateOnly.FromDateTime(DateTime.Now.AddHours(12)),
-            StartTime = TimeOnly.FromDateTime(DateTime.Now),
-            EndTime = TimeOnly.FromDateTime(DateTime.Now.AddHours(12))
+            StartDate = DateTimeOffset.Now,
+            EndDate = DateTimeOffset.Now.AddHours(1)
         };
-
-        var result = await DialogService.ShowDrawerAsync<EventDialog>(options =>
-        {
-            options.Modal = true;
-            options.Alignment = DialogAlignment.End;
-            options.Size = DialogSize.Medium;
-
-            options.Parameters.Add("newEvent", newEvent);
-            options.Footer.SecondaryAction.ShortCut = "Ctrl+Enter";
-        });
-
-
-        if (!result.Cancelled)
-        {
-            var tz = TimeZoneInfo.Local;
-
-            // Save the new event to the database
-            Event newDbEvent = new Event
-            {
-                Name = newEvent.Name!,
-                StartDate = new DateTimeOffset(newEvent.StartDate.Value.ToDateTime(newEvent.StartTime.Value), tz.BaseUtcOffset),
-                EndDate = new DateTimeOffset(newEvent.EndDate.Value.ToDateTime(newEvent.EndTime.Value), tz.BaseUtcOffset),
-            };
-            DbContext.Events.Add(newDbEvent);
-            await DbContext.SaveChangesAsync();
-            // Refresh the events list
-            _events?.Add(newDbEvent);
-        }
+        DbContext.Events.Add(newEvent);
+        await DbContext.SaveChangesAsync();
+        _events = DbContext.Events.ToList();
+        await EditEvent(newEvent);
     }
+
+
+
 
     private async Task EditEvent(Event e)
     {
         var editEvent = new EventDialog.EventInput
         {
+            Id = e.Id,
             Name = e.Name,
             StartDate = DateOnly.FromDateTime(e.StartDate.DateTime),
             EndDate = DateOnly.FromDateTime(e.EndDate.DateTime),
@@ -130,18 +113,16 @@
             options.Alignment = DialogAlignment.End;
             options.Size = DialogSize.Medium;
             options.Parameters.Add("Input", editEvent);
-            options.Footer.SecondaryAction.ShortCut = "Ctrl+Enter";
+
+            options.Header.Title = "Edit Event";
+            options.Footer.PrimaryAction.ShortCut = "Ctrl+Enter";
+            options.Footer.SecondaryAction.Visible = false;
         });
 
         if (!result.Cancelled)
         {
-            var tz = TimeZoneInfo.Local;
-            // Update the event in the database
-            e.Name = editEvent.Name!;
-            e.StartDate = new DateTimeOffset(editEvent.StartDate.Value.ToDateTime(editEvent.StartTime.Value), tz.BaseUtcOffset);
-            e.EndDate = new DateTimeOffset(editEvent.EndDate.Value.ToDateTime(editEvent.EndTime.Value), tz.BaseUtcOffset);
-            DbContext.Events.Update(e);
-            await DbContext.SaveChangesAsync();
+            await LoadEventsAsync();
+            StateHasChanged();
         }
     }
 }

@@ -9,8 +9,10 @@ public class EventRoute
     [Key]
     public Guid Id { get; set; } = Guid.NewGuid();
 
-    [Required, Length(3, 50)]
+
+    [Required, StringLength(50, MinimumLength = 3)]
     public required string Name { get; set; }
+
 
     [Required]
     public required Guid EventId { get; set; }
