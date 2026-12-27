@@ -101,10 +101,8 @@
         {
             Id = e.Id,
             Name = e.Name,
-            StartDate = DateOnly.FromDateTime(e.StartDate.DateTime),
-            EndDate = DateOnly.FromDateTime(e.EndDate.DateTime),
-            StartTime = TimeOnly.FromDateTime(e.StartDate.DateTime),
-            EndTime = TimeOnly.FromDateTime(e.EndDate.DateTime)
+            StartDate = e.StartDate,
+            EndDate = e.EndDate
         };
 
         var result = await DialogService.ShowDrawerAsync<EventDialog>(options =>

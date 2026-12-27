@@ -1,0 +1,46 @@
+﻿<FluentStack Orientation="Orientation.Vertical" HorizontalAlignment="HorizontalAlignment.Start" VerticalGap="0">
+
+    @if (!string.IsNullOrWhiteSpace(Label))
+    {
+        <FluentLabel>@Label</FluentLabel>
+    }
+    
+    <FluentStack HorizontalGap="2" Orientation="Orientation.Horizontal">
+        <FluentDatePicker @bind-Value="@Date" Style="max-width: 80%;" />
+        <FluentTimePicker @bind-Value="@Time" Style="max-width: 20%;" StartHour="0" EndHour="24" />
+    </FluentStack>
+</FluentStack>
+
+
+@code {
+    [Parameter, EditorRequired]
+    public DateTimeOffset? DateTime { get; set; }
+
+    private DateOnly? Date
+    {
+        get => DateTime is not null ? DateOnly.FromDateTime(DateTime.Value.Date) : null;
+        set
+        {
+            if (DateTime is not null && Time is not null && value is not null)
+            {
+                DateTime = new DateTimeOffset(value.Value, Time.Value, DateTime.Value.Offset);
+            }
+        }
+    }
+
+    private TimeOnly? Time
+    {
+        get => DateTime is not null ? TimeOnly.FromDateTime(DateTime.Value.DateTime) : null;
+        set
+        {
+            if (DateTime is not null && Date is not null && value is not null)
+            {
+                DateTime = new DateTimeOffset(Date.Value, value.Value, DateTime.Value.Offset);
+            }
+        }
+    }
+
+    [Parameter]
+    public string? Label { get; set; }
+    
+}

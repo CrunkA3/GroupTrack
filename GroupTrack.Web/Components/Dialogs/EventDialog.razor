@@ -1,6 +1,7 @@
 ﻿@inherits FluentDialogInstance
 
 @using System.ComponentModel.DataAnnotations
+@using GroupTrack.Web.Components.Shared
 @using GroupTrack.Web.Data
 @using GroupTrack.Web.Helper
 @using GroupTrack.Web.Validation
@@ -21,18 +22,16 @@
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
 
-            <FluentDatePicker Label="Start Date" @bind-Value="@Input.StartDate" Style="max-width: 100%;" />
-            <FluentTimePicker Label="Start Time" @bind-Value="@Input.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+            <DateTimePicker Label="Start Date" DateTime="@Input.StartDate" />
+            <DateTimePicker Label="End Date" DateTime="@Input.EndDate" />
 
-            <FluentDatePicker Label="End Date" @bind-Value="@Input.EndDate" Style="max-width: 100%;" MinDate="@Input.StartDate" />
-            <FluentTimePicker Label="End Time" @bind-Value="@Input.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
 
             <FluentDivider />
 
             <FluentStack Orientation="Orientation.Horizontal">
                 <FluentText>Routes</FluentText>
                 <FluentSpacer />
-                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" @onclick="@(() => Input.Routes.Add(new EventRouteItem.EventRouteInput()))">Add Route</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
             </FluentStack>
 
             @foreach (var route in Input.Routes)
@@ -44,14 +43,35 @@
 </FluentDialogBody>
 
 @code {
-    // A simple type is not updatable
-    [Parameter]
+    [Parameter, EditorRequired]
     public EventInput? Input { get; set; }
 
 
     private FluentValidationResult nameValidationResult = new();
 
+    private async Task AddRoute()
+    {
+        if (Input is null)
+        {
+            return;
+        }
 
+        TimeZoneInfo timeZoneInfo = TimeZoneInfo.Local;
+
+        EventRoute eventRoute = new()
+        {
+            Id = Guid.NewGuid(),
+            EventId = Input.Id,
+            Name = "New Route",
+            StartDate = Input.StartDate ?? DateTimeOffset.Now,
+            EndDate = Input.EndDate ?? DateTimeOffset.Now
+        };
+        EventRouteItem.EventRouteInput eventRouteInput = new() { Id = Guid.NewGuid() };
+
+        //        await DbContext.Add(eventRouteInput);
+
+        Input.Routes.Add(eventRouteInput);
+    }
 
     private async Task NameChanged(string value)
     {
@@ -104,16 +124,11 @@
         public string? Name { get; set; }
 
         [Required]
-        public DateOnly? StartDate { get; set; }
+        public DateTimeOffset? StartDate { get; set; }
 
         [Required]
-        public DateOnly? EndDate { get; set; }
+        public DateTimeOffset? EndDate { get; set; }
 
-        [Required]
-        public TimeOnly? StartTime { get; set; }
-
-        [Required]
-        public TimeOnly? EndTime { get; set; }
 
 
         public List<EventRouteItem.EventRouteInput> Routes { get; } = [];

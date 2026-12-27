@@ -1,31 +1,66 @@
 ﻿@using System.ComponentModel.DataAnnotations
+@using GroupTrack.Web.Data
+@using GroupTrack.Web.Helper
+@using GroupTrack.Web.Validation
 
-@if (Route is null)
-{
-    <FluentText>Loading...</FluentText>
-}
-else
-{
-    <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2">
-        <FluentTextInput Label="Route Name" @bind-Value="@Route.Name" Style="max-width: 100%;" />
-        <FluentDatePicker Label="Route Start Date" @bind-Value="@Route.StartDate" Style="max-width: 100%;" />
-        <FluentTimePicker Label="Route Start Time" @bind-Value="@Route.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
-        <FluentDatePicker Label="Route End Date" @bind-Value="@Route.EndDate" Style="max-width: 100%;" MinDate="@Route.StartDate" />
-        <FluentTimePicker Label="Route End Time" @bind-Value="@Route.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
-    </FluentStack>
-}
+@inject ApplicationDbContext DbContext
+
+<FluentCard>
+    @if (Route is null)
+    {
+        <FluentText>Loading...</FluentText>
+    }
+    else
+    {
+        <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2">
+            <FluentTextInput Label="Name" Value="@Route.Name" Style="max-width: 100%;"
+                             ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
+                             Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
+
+            <FluentDatePicker Label="Route Start Date" @bind-Value="@Route.StartDate" Style="max-width: 100%;" />
+            <FluentTimePicker Label="Route Start Time" @bind-Value="@Route.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+            <FluentDatePicker Label="Route End Date" @bind-Value="@Route.EndDate" Style="max-width: 100%;" MinDate="@Route.StartDate" />
+            <FluentTimePicker Label="Route End Time" @bind-Value="@Route.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+        </FluentStack>
+    }
+</FluentCard>
 
 @code {
     [Parameter, EditorRequired]
     public EventRouteInput? Route { get; set; }
 
+    private FluentValidationResult nameValidationResult = new();
 
+
+    private async Task NameChanged(string value)
+    {
+        if (Route is null)
+        {
+            return;
+        }
+
+        var result = await DbContext.UpdatePropertyAsync<EventRouteInput, EventRoute, string>(
+                Route,
+                value,
+                x => x.Name,
+                x => x.Name,
+                x => x.Id == Route.Id,
+                nameValidationResult);
+
+        if (result)
+        {
+            nameValidationResult.SetValidationResult(new[] { "updated successfully" }, MessageState.Success);
+            StateHasChanged();
+            await Task.Delay(2000);
+            nameValidationResult.ResetValidationResult();
+        }
+    }
 
 
 
     public class EventRouteInput
     {
-        public Guid Id { get; set; } = Guid.NewGuid();
+        public required Guid Id { get; set; }
 
         [Required, StringLength(50, MinimumLength = 3)]
         public string? Name { get; set; }
