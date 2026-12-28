@@ -6,41 +6,97 @@
     }
     
     <FluentStack HorizontalGap="2" Orientation="Orientation.Horizontal">
-        <FluentDatePicker @bind-Value="@Date" Style="max-width: 80%;" />
-        <FluentTimePicker @bind-Value="@Time" Style="max-width: 20%;" StartHour="0" EndHour="24" />
+        <FluentDatePicker Value="Date" ValueChanged="DateChanged" TValue="DateOnly?" />
+        <FluentTimePicker Value="Time" ValueChanged="TimeChanged" TValue="TimeOnly?" StartHour="0" EndHour="24" />
+        <FluentSelect Items="timeZones" TValue="TimeZoneInfo" TOption="TimeZoneInfo"
+                      OptionText="@(item => item.DisplayName)"
+                      Value="Value?.TimeZone"
+                      ValueChanged="TimeZoneChanged" />
     </FluentStack>
 </FluentStack>
 
 
 @code {
+    /// <summary>
+    /// Gets or sets a callback that updates the bound value.
+    /// </summary>
+    [Parameter]
+    public EventCallback<DateTimeInput> ValueChanged { get; set; }
+
+    private IReadOnlyCollection<TimeZoneInfo> timeZones = TimeZoneInfo.GetSystemTimeZones();
+
+
+
     [Parameter, EditorRequired]
-    public DateTimeOffset? DateTime { get; set; }
+    public DateTimeInput? Value { get; set; }
 
-    private DateOnly? Date
-    {
-        get => DateTime is not null ? DateOnly.FromDateTime(DateTime.Value.Date) : null;
-        set
-        {
-            if (DateTime is not null && Time is not null && value is not null)
-            {
-                DateTime = new DateTimeOffset(value.Value, Time.Value, DateTime.Value.Offset);
-            }
-        }
-    }
-
-    private TimeOnly? Time
-    {
-        get => DateTime is not null ? TimeOnly.FromDateTime(DateTime.Value.DateTime) : null;
-        set
-        {
-            if (DateTime is not null && Date is not null && value is not null)
-            {
-                DateTime = new DateTimeOffset(Date.Value, value.Value, DateTime.Value.Offset);
-            }
-        }
-    }
+    private DateOnly? Date => Value is not null ? DateOnly.FromDateTime(Value.DateTime.Date) : null;
+    private TimeOnly? Time => Value is not null ? TimeOnly.FromDateTime(Value.DateTime.DateTime) : null;
 
     [Parameter]
     public string? Label { get; set; }
+
+
+    private async Task DateChanged(DateOnly? date)
+    {
+        if (Value is not null && Time is not null && date is not null)
+        {
+            var dateTime = new DateTime(date.Value, Time.Value);
+            Value.DateTime = new DateTimeOffset(dateTime, Value.TimeZone.GetUtcOffset(dateTime));
+            if (ValueChanged.HasDelegate)
+            {
+                await ValueChanged.InvokeAsync(Value);
+            }
+        }
+    }
+
+
+    private async Task TimeChanged(TimeOnly? time)
+    {
+        if (Value is not null && Date is not null && time is not null)
+        {
+            var dateTime = new DateTime(Date.Value, time.Value);
+            Value.DateTime = new DateTimeOffset(dateTime, Value.TimeZone.GetUtcOffset(dateTime));
+
+            if (ValueChanged.HasDelegate)
+            {
+                await ValueChanged.InvokeAsync(Value);
+            }
+        }
+    }
+
+
+    private async Task TimeZoneChanged(TimeZoneInfo timeZone)
+    {
+        if (Value is not null)
+        {
+            var dateTime = Value.DateTime.DateTime;
+            Value.DateTime = new DateTimeOffset(dateTime, timeZone.GetUtcOffset(dateTime));
+            Value.TimeZone = timeZone;
+
+            if (ValueChanged.HasDelegate)
+            {
+                await ValueChanged.InvokeAsync(Value);
+            }
+        }
+    }
+
     
+    public class DateTimeInput
+    {
+        public DateTimeOffset DateTime { get; set; }
+        public TimeZoneInfo TimeZone { get; set; }
+
+        public DateTimeInput(DateTimeOffset dateTime, TimeZoneInfo? timeZone)
+        {
+            DateTime = dateTime;
+            TimeZone = timeZone ?? TimeZoneInfo.Local;
+        }
+    
+        public DateTimeInput(DateTimeOffset dateTime, string timeZoneId)
+        {
+            DateTime = dateTime;
+            TimeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+        }
+    }
 }

@@ -17,7 +17,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227093134_event-stringlength";
+    public override string LastMigrationId => "20261228165331_datetime-timezoneinfo";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -150,6 +150,11 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("EndDate")
                     .HasColumnType("datetimeoffset");
 
+                b.Property<string>("EndDateTimeZoneId")
+                    .IsRequired()
+                    .HasMaxLength(42)
+                    .HasColumnType("nvarchar(42)");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(50)
@@ -157,6 +162,11 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("StartDate")
                     .HasColumnType("datetimeoffset");
+
+                b.Property<string>("StartDateTimeZoneId")
+                    .IsRequired()
+                    .HasMaxLength(42)
+                    .HasColumnType("nvarchar(42)");
 
                 b.HasKey("Id");
 
@@ -221,6 +231,11 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("EndDate")
                     .HasColumnType("datetimeoffset");
 
+                b.Property<string>("EndDateTimeZoneId")
+                    .IsRequired()
+                    .HasMaxLength(42)
+                    .HasColumnType("nvarchar(42)");
+
                 b.Property<Guid>("EventId")
                     .HasColumnType("uniqueidentifier");
 
@@ -231,6 +246,11 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("StartDate")
                     .HasColumnType("datetimeoffset");
+
+                b.Property<string>("StartDateTimeZoneId")
+                    .IsRequired()
+                    .HasMaxLength(42)
+                    .HasColumnType("nvarchar(42)");
 
                 b.HasKey("Id");
 

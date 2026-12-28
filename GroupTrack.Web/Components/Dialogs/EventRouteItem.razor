@@ -1,4 +1,5 @@
 ﻿@using System.ComponentModel.DataAnnotations
+@using GroupTrack.Web.Components.Shared
 @using GroupTrack.Web.Data
 @using GroupTrack.Web.Helper
 @using GroupTrack.Web.Validation
@@ -17,10 +18,8 @@
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
 
-            <FluentDatePicker Label="Route Start Date" @bind-Value="@Route.StartDate" Style="max-width: 100%;" />
-            <FluentTimePicker Label="Route Start Time" @bind-Value="@Route.StartTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
-            <FluentDatePicker Label="Route End Date" @bind-Value="@Route.EndDate" Style="max-width: 100%;" MinDate="@Route.StartDate" />
-            <FluentTimePicker Label="Route End Time" @bind-Value="@Route.EndTime" Style="max-width: 100%;" StartHour="0" EndHour="24" />
+            <DateTimePicker Label="Start Date" Value="@Route.StartDate" ValueChanged="StartDateChanged" />
+            <DateTimePicker Label="End Date" Value="@Route.EndDate" ValueChanged="EndDateChanged" />
         </FluentStack>
     }
 </FluentCard>
@@ -56,7 +55,37 @@
         }
     }
 
+    private async Task StartDateChanged(DateTimePicker.DateTimeInput? value)
+    {
+        if (Route is null || value is null)
+        {
+            return;
+        }
+        Route.StartDate = value;
+        var routeToUpdate = await DbContext.EventRoutes.FindAsync(Route.Id);
+        if (routeToUpdate is not null)
+        {
+            routeToUpdate.StartDate = value.DateTime;
+            routeToUpdate.StartDateTimeZoneId = value.TimeZone.Id;
+            await DbContext.SaveChangesAsync();
+        }
+    }
 
+    private async Task EndDateChanged(DateTimePicker.DateTimeInput? value)
+    {
+        if (Route is null || value is null)
+        {
+            return;
+        }
+        Route.EndDate = value;
+        var routeToUpdate = await DbContext.EventRoutes.FindAsync(Route.Id);
+        if (routeToUpdate is not null)
+        {
+            routeToUpdate.EndDate = value.DateTime;
+            routeToUpdate.EndDateTimeZoneId = value.TimeZone.Id;
+            await DbContext.SaveChangesAsync();
+        }
+    }
 
     public class EventRouteInput
     {
@@ -64,14 +93,13 @@
 
         [Required, StringLength(50, MinimumLength = 3)]
         public string? Name { get; set; }
+
         [Required]
-        public DateOnly? StartDate { get; set; }
+        public DateTimePicker.DateTimeInput? StartDate { get; set; }
+
         [Required]
-        public DateOnly? EndDate { get; set; }
-        [Required]
-        public TimeOnly? StartTime { get; set; }
-        [Required]
-        public TimeOnly? EndTime { get; set; }
+        public DateTimePicker.DateTimeInput? EndDate { get; set; }
+
 
         public List<EventRoutePointInput> Points { get; } = [];
     }

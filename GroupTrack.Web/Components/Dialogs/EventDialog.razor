@@ -5,7 +5,6 @@
 @using GroupTrack.Web.Data
 @using GroupTrack.Web.Helper
 @using GroupTrack.Web.Validation
-@using Microsoft.EntityFrameworkCore
 
 @inject ApplicationDbContext DbContext
 
@@ -22,8 +21,8 @@
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
 
-            <DateTimePicker Label="Start Date" DateTime="@Input.StartDate" />
-            <DateTimePicker Label="End Date" DateTime="@Input.EndDate" />
+            <DateTimePicker Label="Start Date" Value="@Input.StartDate" ValueChanged="StartDateChanged" />
+            <DateTimePicker Label="End Date" Value="@Input.EndDate" ValueChanged="EndDateChanged" />
 
 
             <FluentDivider />
@@ -63,8 +62,10 @@
             Id = Guid.NewGuid(),
             EventId = Input.Id,
             Name = "New Route",
-            StartDate = Input.StartDate ?? DateTimeOffset.Now,
-            EndDate = Input.EndDate ?? DateTimeOffset.Now
+            StartDate = Input.StartDate?.DateTime ?? DateTimeOffset.Now,
+            EndDate = Input.EndDate?.DateTime ?? DateTimeOffset.Now,
+            StartDateTimeZoneId = timeZoneInfo.Id,
+            EndDateTimeZoneId = timeZoneInfo.Id,
         };
         EventRouteItem.EventRouteInput eventRouteInput = new() { Id = Guid.NewGuid() };
 
@@ -98,8 +99,37 @@
     }
 
 
+    private async Task StartDateChanged(DateTimePicker.DateTimeInput? value)
+    {
+        if (Input is null || value is null)
+        {
+            return;
+        }
+        Input.StartDate = value;
+        var eventToUpdate = await DbContext.Events.FindAsync(Input.Id);
+        if (eventToUpdate is not null)
+        {
+            eventToUpdate.StartDate = value.DateTime;
+            eventToUpdate.StartDateTimeZoneId = value.TimeZone.Id;
+            await DbContext.SaveChangesAsync();
+        }
+    }
 
-
+    private async Task EndDateChanged(DateTimePicker.DateTimeInput? value)
+    {
+        if (Input is null || value is null)
+        {
+            return;
+        }
+        Input.EndDate = value;
+        var eventToUpdate = await DbContext.Events.FindAsync(Input.Id);
+        if (eventToUpdate is not null)
+        {
+            eventToUpdate.EndDate = value.DateTime;
+            eventToUpdate.EndDateTimeZoneId = value.TimeZone.Id;
+            await DbContext.SaveChangesAsync();
+        }
+    }
 
     // Handle the action click
     protected override async Task OnActionClickedAsync(bool primary)
@@ -124,10 +154,10 @@
         public string? Name { get; set; }
 
         [Required]
-        public DateTimeOffset? StartDate { get; set; }
+        public DateTimePicker.DateTimeInput? StartDate { get; set; }
 
         [Required]
-        public DateTimeOffset? EndDate { get; set; }
+        public DateTimePicker.DateTimeInput? EndDate { get; set; }
 
 
 

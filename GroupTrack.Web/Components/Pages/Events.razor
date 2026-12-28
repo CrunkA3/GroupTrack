@@ -1,10 +1,15 @@
 ﻿@page "/events"
 
-@using GroupTrack.Web.Data
+@attribute [Authorize]
+
+@using System.Security.Claims
 @using GroupTrack.Web.Components.Dialogs
+@using GroupTrack.Web.Data
+@using Microsoft.AspNetCore.Authorization
 
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
+@inject AuthenticationStateProvider AuthStateProvider
 
 @rendermode InteractiveServer
 
@@ -41,7 +46,7 @@
                                 <FluentText Size="TextSize.Size200"
                                             Color="@Color.Custom"
                                             CustomColor="@SystemColors.Neutral.Foreground3">
-                                    @e.StartDate.ToString("f")
+                                    @e.StartDate.ToString("f")<br/>@(TimeZoneInfo.FindSystemTimeZoneById(e.StartDateTimeZoneId).DisplayName)
                                 </FluentText>
                             </FluentStack>
                         </FluentStack>
@@ -59,6 +64,12 @@
 
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+
+    private string? userId;
+
     private List<Event>? _events;
 
     private IQueryable<Event>? events => _events?.AsQueryable().OrderBy(e => e.StartDate);
@@ -67,6 +78,9 @@
 
     protected override async Task OnInitializedAsync()
     {
+        var authState = await AuthenticationStateTask;
+        userId = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
         await LoadEventsAsync();
         await base.OnInitializedAsync();
     }
@@ -80,13 +94,30 @@
 
     private async Task CreateNewEvent()
     {
+        if (string.IsNullOrEmpty(userId))
+        {
+            return;
+        }
+
+
         var newEvent = new Event
         {
             Name = "Neues Event",
             StartDate = DateTimeOffset.Now,
-            EndDate = DateTimeOffset.Now.AddHours(1)
+            EndDate = DateTimeOffset.Now.AddHours(1),
+            StartDateTimeZoneId = TimeZoneInfo.Local.Id,
+            EndDateTimeZoneId = TimeZoneInfo.Local.Id
         };
         DbContext.Events.Add(newEvent);
+
+        var newEventAcl = new EventAcl
+        {
+            EventId = newEvent.Id,
+            UserId = userId,
+            AccessLevel = EventAccessLevel.Admin
+        };
+        DbContext.EventAcls.Add(newEventAcl);
+
         await DbContext.SaveChangesAsync();
         _events = DbContext.Events.ToList();
         await EditEvent(newEvent);
@@ -101,8 +132,8 @@
         {
             Id = e.Id,
             Name = e.Name,
-            StartDate = e.StartDate,
-            EndDate = e.EndDate
+            StartDate = new(e.StartDate, e.StartDateTimeZoneId),
+            EndDate = new(e.EndDate, e.EndDateTimeZoneId)
         };
 
         var result = await DialogService.ShowDrawerAsync<EventDialog>(options =>

@@ -7,7 +7,6 @@
 @using GroupTrack.Web.Data
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
-@using Microsoft.AspNetCore.Identity
 @using Microsoft.FluentUI.AspNetCore.Components
 
 @inject AuthenticationStateProvider AuthStateProvider
@@ -160,6 +159,8 @@
 </div>
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
 
     private List<ApiToken> tokens = [];
 
@@ -178,8 +179,7 @@
 
     private async Task<string> GetUserIdAsync()
     {
-        var state = await AuthStateProvider
-            .GetAuthenticationStateAsync();
+        var state = await AuthenticationStateTask;
 
         var user = state.User;
 

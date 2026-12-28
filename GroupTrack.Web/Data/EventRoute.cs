@@ -26,6 +26,11 @@ public class EventRoute
     [Required]
     public required DateTimeOffset EndDate { get; set; }
 
+    [Required, StringLength(42)]
+    public required string StartDateTimeZoneId { get; set; }
+
+    [Required, StringLength(42)]
+    public required string EndDateTimeZoneId { get; set; }
 
 
     public IEnumerable<EventRoutePoint> RoutePoints { get; set; } = null!;
