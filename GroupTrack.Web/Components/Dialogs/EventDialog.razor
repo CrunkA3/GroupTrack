@@ -1,5 +1,6 @@
 ﻿@inherits FluentDialogInstance
 
+@using Microsoft.EntityFrameworkCore
 @using System.ComponentModel.DataAnnotations
 @using GroupTrack.Web.Components.Shared
 @using GroupTrack.Web.Data
@@ -50,6 +51,8 @@
 
     private async Task AddRoute()
     {
+        const string baseRouteName = "New Route";
+
         if (Input is null)
         {
             return;
@@ -57,22 +60,44 @@
 
         TimeZoneInfo timeZoneInfo = TimeZoneInfo.Local;
 
+
+
+        var counter = 1;
+        var existingRoutes = await DbContext.EventRoutes
+            .Where(r => r.EventId == Input.Id && r.Name.StartsWith(baseRouteName))
+            .ToListAsync<EventRoute>();
+
+        while (existingRoutes.Any(r => r.Name == $"{baseRouteName} {counter}"))
+        {
+            counter++;
+        }
+
         EventRoute eventRoute = new()
         {
             Id = Guid.NewGuid(),
             EventId = Input.Id,
-            Name = "New Route",
+            Name = $"{baseRouteName} {counter}",
             StartDate = Input.StartDate?.DateTime ?? DateTimeOffset.Now,
             EndDate = Input.EndDate?.DateTime ?? DateTimeOffset.Now,
             StartDateTimeZoneId = timeZoneInfo.Id,
             EndDateTimeZoneId = timeZoneInfo.Id,
         };
-        EventRouteItem.EventRouteInput eventRouteInput = new() { Id = Guid.NewGuid() };
 
-        //        await DbContext.Add(eventRouteInput);
+        EventRouteItem.EventRouteInput eventRouteInput = new()
+        {
+            Id = eventRoute.Id,
+            Name = eventRoute.Name,
+            StartDate = new(eventRoute.StartDate, Input.StartDate?.TimeZone ?? TimeZoneInfo.Local),
+            EndDate = new(eventRoute.EndDate, Input.EndDate?.TimeZone ?? TimeZoneInfo.Local)
+        };
+
+        DbContext.Add(eventRoute);
+        await DbContext.SaveChangesAsync();
 
         Input.Routes.Add(eventRouteInput);
     }
+
+
 
     private async Task NameChanged(string value)
     {

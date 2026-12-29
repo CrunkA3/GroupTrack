@@ -1,10 +1,21 @@
 ﻿@using System.ComponentModel.DataAnnotations
 @using GroupTrack.Web.Components.Shared
 @using GroupTrack.Web.Data
+@using GroupTrack.Web.Gpx
 @using GroupTrack.Web.Helper
 @using GroupTrack.Web.Validation
+@using Microsoft.EntityFrameworkCore
+
+@implements IAsyncDisposable
 
 @inject ApplicationDbContext DbContext
+@inject IJSRuntime JS
+
+@using Microsoft.JSInterop
+
+<HeadContent>
+    <link rel='stylesheet' href='https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css' />
+</HeadContent>
 
 <FluentCard>
     @if (Route is null)
@@ -13,22 +24,163 @@
     }
     else
     {
-        <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2">
+        <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2" VerticalGap="2">
             <FluentTextInput Label="Name" Value="@Route.Name" Style="max-width: 100%;"
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
 
             <DateTimePicker Label="Start Date" Value="@Route.StartDate" ValueChanged="StartDateChanged" />
             <DateTimePicker Label="End Date" Value="@Route.EndDate" ValueChanged="EndDateChanged" />
+
+            @if (Gpx is null)
+            {
+                <FluentInputFile Id="gpx-file-uploader"
+                                 Multiple="false"
+                                 Accept="application/gpx+xml"
+                                 Mode="InputFileMode.Stream"
+                                 OnFileUploaded="OnFileUploadedAsync"
+                                 @bind-ProgressPercent="UploadProgressPercent">
+                    <ChildContent>
+                        <label for="gpx-file-uploader" class="@Margin.All2">
+                            <FluentIcon Value="@(new @Icons.Regular.Size24.ArrowUpload())" Color="@Color.Primary" />
+                        </label>
+                    
+                        <div class="@Margin.All2">
+                            Drag file here you wish to upload, or <label for="gpx-file-uploader">browse</label>
+                        </div>
+                    </ChildContent>
+                </FluentInputFile>
+            }
+            else
+            {
+                <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="2">
+                    @foreach (var track in Gpx.Tracks.Index())
+                    {
+                        <FluentToggleButton Pressed="track.Item.IsSelected"
+                                            Appearance=" @(track.Item.IsSelected ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
+                                            OnClick="@(() => SwitchSelected(track.Item))">
+                            Track @(track.Index + 1)
+                        </FluentToggleButton>
+                    }
+
+                    @foreach (var route in Gpx.Routes.Index())
+                    {
+                        <FluentToggleButton Pressed="route.Item.IsSelected"
+                                            Appearance="@(route.Item.IsSelected ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
+                                            OnClick="@(() => SwitchSelected(route.Item))">
+                            Route @(route.Index + 1)
+                        </FluentToggleButton>
+                    }
+                </FluentStack>
+
+                <FluentStack Orientation="Orientation.Horizontal" HorizontalGap="2">
+                    @foreach (var waypoint in Gpx.Waypoints.Index())
+                    {
+                        <FluentToggleButton Pressed="waypoint.Item.IsSelected"
+                                            Appearance="@(waypoint.Item.IsSelected ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
+                                            OnClick="@(() => SwitchSelected(waypoint.Item))">
+                            @(waypoint.Item.Point.Name ?? "Waypoint " + (waypoint.Index + 1))
+                        </FluentToggleButton>
+                    }
+                </FluentStack>
+
+                <div id="@($"map-{Route?.Id}")" style="width: 100%; height: 50dvh; max-height: 400px;"></div>
+
+            }
         </FluentStack>
     }
 </FluentCard>
 
-@code {
+
+
+
+    @code {
+    private IJSObjectReference? mapModule;
+    private bool mapInitialized;
+    private string? initializedMapId;
+
+
     [Parameter, EditorRequired]
     public EventRouteInput? Route { get; set; }
 
     private FluentValidationResult nameValidationResult = new();
+
+
+    // GPX file upload progress properties
+    int UploadProgressPercent { get; set; } = 0;
+    string? UploadProgressTitle { get; set; } = string.Empty;
+
+    Gpx? Gpx { get; set; }
+
+
+
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Route is null || Gpx is null)
+            return;
+
+        var containerId = $"map-{Route.Id}";
+
+        if (mapInitialized && initializedMapId == containerId)
+            return;
+
+
+        try
+        {
+            mapModule ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/eventRouteMap.js");
+
+            var geoJson = GetGpxGeoJson();
+
+            var initialized = await mapModule.InvokeAsync<bool>(
+                "initializeMap",
+                containerId,
+                geoJson);
+
+            if (initialized)
+            {
+                mapInitialized = true;
+                initializedMapId = containerId;
+            }
+        }
+        catch (Exception)
+        {
+            throw;
+        }
+    }
+
+
+    private async Task SwitchSelected(GpxTrack track)
+    {
+        track.IsSelected = !track.IsSelected;
+        await OnRouteChanged();
+    }
+    private async Task SwitchSelected(GpxRoute route)
+    {
+        route.IsSelected = !route.IsSelected;
+        await OnRouteChanged();
+    }
+    private async Task SwitchSelected(GpxWaypoint waypoint)
+    {
+        waypoint.IsSelected = !waypoint.IsSelected;
+        await OnRouteChanged();
+    }
+
+
+
+    private object GetGpxGeoJson()
+    {
+        if (Gpx is null)
+            return new { type = "FeatureCollection", features = Array.Empty<object>() };
+
+        return Gpx.GetGpxGeoJson();
+    }
+
+
+
+
+
 
 
     private async Task NameChanged(string value)
@@ -86,6 +238,73 @@
             await DbContext.SaveChangesAsync();
         }
     }
+
+
+
+
+    async Task OnFileUploadedAsync(FluentInputFileEventArgs file)
+    {
+        UploadProgressPercent = file.ProgressPercent;
+        UploadProgressTitle = file.ProgressTitle;
+
+        if (file.Stream is not null)
+        {
+            Gpx = await GpxReader.LoadAsync(file.Stream);
+            await OnRouteChanged();
+        }
+    }
+
+
+    async Task OnRouteChanged()
+    {
+        mapInitialized = false;
+
+        var newPoints = Gpx?.GetSelectedRoutePoints().Select(p => new EventRoutePoint
+        {
+            EventRouteId = Route!.Id,
+            Sequene = p.Index,
+            Longitude = (float)p.Lon,
+            Latitude = (float)p.Lat,
+            Altitude = (float?)p.Elevation,
+        }).ToList() ?? new List<EventRoutePoint>();
+
+        DbContext.AddRange(newPoints);
+
+        await DbContext.EventRoutePoints.Where(rp => rp.EventRouteId == Route!.Id).ExecuteDeleteAsync();
+        await DbContext.SaveChangesAsync();
+    }
+
+
+
+
+
+
+
+
+
+    public async ValueTask DisposeAsync()
+    {
+        if (mapModule is not null)
+        {
+            try
+            {
+                if (initializedMapId is not null)
+                {
+                    await mapModule.InvokeVoidAsync(
+                        "removeMap", initializedMapId);
+                }
+
+                await mapModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // Verbindung zum Browser wurde bereits beendet.
+            }
+        }
+    }
+
+
+
 
     public class EventRouteInput
     {
