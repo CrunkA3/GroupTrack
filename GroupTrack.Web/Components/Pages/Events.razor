@@ -131,6 +131,7 @@
     {
         var eventRoutes = await DbContext.EventRoutes
             .Where(r => r.EventId == e.Id)
+            .Include(r => r.RoutePoints)
             .ToListAsync();
 
         var editEvent = new EventDialog.EventInput
@@ -146,7 +147,13 @@
             Id = r.Id,
             Name = r.Name,
             StartDate = new(r.StartDate, r.StartDateTimeZoneId),
-            EndDate = new(r.EndDate, r.EndDateTimeZoneId)
+            EndDate = new(r.EndDate, r.EndDateTimeZoneId),
+            Points = r.RoutePoints.OrderBy(p => p.Sequene).Select(p => new EventRouteItem.EventRoutePointInput
+            {
+                Latitude = p.Latitude,
+                Longitude = p.Longitude,
+                Altitude = p.Altitude
+            }).ToList()
         }));
 
         var result = await DialogService.ShowDialogAsync<EventDialog>(options =>
