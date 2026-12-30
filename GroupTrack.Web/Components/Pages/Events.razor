@@ -138,7 +138,9 @@
 
             options.Header.Title = "Edit Event";
             options.Footer.PrimaryAction.ShortCut = "Ctrl+Enter";
-            options.Footer.SecondaryAction.Visible = false;
+
+            options.Footer.SecondaryAction.Visible = true;
+            options.Footer.SecondaryAction.Label = "Delete";
         });
 
         if (!result.Cancelled)

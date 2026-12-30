@@ -8,7 +8,7 @@
 @using GroupTrack.Web.Validation
 
 @inject ApplicationDbContext DbContext
-
+@inject IDialogService DialogService
 
 <FluentDialogBody>
     @if (_input is null)
@@ -36,7 +36,7 @@
 
             @foreach (var route in _input.Routes)
             {
-                <EventRouteItem Route="@route" />
+                <EventRouteItem Route="@route" OnRouteDeleteClicked="OnRouteDeleteClicked" />
             }
         </FluentStack>
     }
@@ -73,7 +73,7 @@
             EndDate = new(e.EndDate, e.EndDateTimeZoneId),
         };
         _input = editEvent;
-        
+
 
         var eventRoutes = await DbContext.EventRoutes
         .Where(r => r.EventId == e.Id)
@@ -149,7 +149,19 @@
         _input.Routes.Add(eventRouteInput);
     }
 
+    private async Task OnRouteDeleteClicked(Guid routeId)
+    {
+        var routeToDelete = _input?.Routes.FirstOrDefault(r => r.Id == routeId);
+        if (routeToDelete is not null)
+        {
+            _input?.Routes.Remove(routeToDelete);
 
+            await DbContext.EventRoutes
+                .Where(r => r.Id == routeId)
+                .Include(r => r.RoutePoints)
+                .ExecuteDeleteAsync();
+        }
+    }
 
     private async Task NameChanged(string value)
     {
@@ -213,11 +225,26 @@
     {
         if (primary)
         {
-            await DialogInstance.CloseAsync(_input);
+            await DialogInstance.CloseAsync("closed");
         }
         else
         {
-            await DialogInstance.CancelAsync();
+            if (_input is null)
+            {
+                return;
+            }
+
+            var result = await DialogService.ShowConfirmationAsync("Delete Event", "Are you sure you want to delete this event?", "Delete", "Cancel");
+            if (result.Cancelled)
+            {
+                return;
+            }
+
+            await DbContext.Events
+                .Where(e => e.Id == _input.Id)
+                .ExecuteDeleteAsync();
+
+            await DialogInstance.CloseAsync("deleted");
         }
     }
 

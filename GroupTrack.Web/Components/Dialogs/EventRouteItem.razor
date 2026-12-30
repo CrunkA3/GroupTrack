@@ -9,6 +9,7 @@
 @implements IAsyncDisposable
 
 @inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
 @inject IJSRuntime JS
 
 @using Microsoft.JSInterop
@@ -89,6 +90,10 @@
                 }
 
             }
+
+            <FluentButton BackgroundColor="var(--error)" IconStart="@(new Icons.Regular.Size20.Delete())" OnClick="@(() => OnDeleteClicked(Route!.Id))">
+                Delete
+            </FluentButton>
         </FluentStack>
     }
 </FluentCard>
@@ -104,6 +109,10 @@
 
     [Parameter, EditorRequired]
     public EventRouteInput? Route { get; set; }
+    
+    [Parameter, EditorRequired]
+    public EventCallback<Guid> OnRouteDeleteClicked { get; set; }
+
 
     private FluentValidationResult nameValidationResult = new();
 
@@ -170,6 +179,20 @@
     }
 
 
+
+    private async Task OnDeleteClicked(Guid routeId)
+    {
+        var result = await DialogService.ShowConfirmationAsync("Delete Route", "Are you sure you want to delete this route?", "Delete", "Cancel");
+        if (result.Cancelled)
+        {
+            return;
+        }
+
+        if (OnRouteDeleteClicked.HasDelegate)
+        {
+            await OnRouteDeleteClicked.InvokeAsync(routeId);
+        }
+    }
 
     private object GetGpxGeoJson()
     {
