@@ -11,19 +11,19 @@
 
 
 <FluentDialogBody>
-    @if (Input is null)
+    @if (_input is null)
     {
-        <FluentText>Loading...</FluentText>
+        <FluentSpinner Size="SpinnerSize.Large" />
     }
     else
     {
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
-            <FluentTextInput Label="Name" Value="@Input.Name" Style="max-width: 100%;"
+            <FluentTextInput Label="Name" Value="@_input.Name" Style="max-width: 100%;"
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
 
-            <DateTimePicker Label="Start Date" Value="@Input.StartDate" ValueChanged="StartDateChanged" />
-            <DateTimePicker Label="End Date" Value="@Input.EndDate" ValueChanged="EndDateChanged" />
+            <DateTimePicker Label="Start Date" Value="@_input.StartDate" ValueChanged="StartDateChanged" />
+            <DateTimePicker Label="End Date" Value="@_input.EndDate" ValueChanged="EndDateChanged" />
 
 
             <FluentDivider />
@@ -34,7 +34,7 @@
                 <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
             </FluentStack>
 
-            @foreach (var route in Input.Routes)
+            @foreach (var route in _input.Routes)
             {
                 <EventRouteItem Route="@route" />
             }
@@ -44,16 +44,68 @@
 
 @code {
     [Parameter, EditorRequired]
-    public EventInput? Input { get; set; }
+    public Guid? EventId { get; set; }
+
+    private EventInput? _input;
 
 
     private FluentValidationResult nameValidationResult = new();
+
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.Yield();
+
+        var e = await DbContext.Events.FindAsync(EventId);
+        if (e is null)
+        {
+            throw new InvalidOperationException($"Event with ID {EventId} not found.");
+        }
+
+
+
+        var editEvent = new EventDialog.EventInput
+        {
+            Id = e.Id,
+            Name = e.Name,
+            StartDate = new(e.StartDate, e.StartDateTimeZoneId),
+            EndDate = new(e.EndDate, e.EndDateTimeZoneId),
+        };
+        _input = editEvent;
+        
+
+        var eventRoutes = await DbContext.EventRoutes
+        .Where(r => r.EventId == e.Id)
+        .Include(r => r.RoutePoints)
+        .ToListAsync();
+
+        editEvent.Routes.AddRange(eventRoutes.Select(r => new EventRouteItem.EventRouteInput
+        {
+            Id = r.Id,
+            Name = r.Name,
+            StartDate = new(r.StartDate, r.StartDateTimeZoneId),
+            EndDate = new(r.EndDate, r.EndDateTimeZoneId),
+            Points = r.RoutePoints.OrderBy(p => p.Sequene).Select(p => new EventRouteItem.EventRoutePointInput
+            {
+                Latitude = p.Latitude,
+                Longitude = p.Longitude,
+                Altitude = p.Altitude
+            }).ToList()
+        }));
+
+
+        await base.OnInitializedAsync();
+    }
+
+
+
 
     private async Task AddRoute()
     {
         const string baseRouteName = "New Route";
 
-        if (Input is null)
+        if (_input is null)
         {
             return;
         }
@@ -64,7 +116,7 @@
 
         var counter = 1;
         var existingRoutes = await DbContext.EventRoutes
-            .Where(r => r.EventId == Input.Id && r.Name.StartsWith(baseRouteName))
+            .Where(r => r.EventId == _input.Id && r.Name.StartsWith(baseRouteName))
             .ToListAsync<EventRoute>();
 
         while (existingRoutes.Any(r => r.Name == $"{baseRouteName} {counter}"))
@@ -75,10 +127,10 @@
         EventRoute eventRoute = new()
         {
             Id = Guid.NewGuid(),
-            EventId = Input.Id,
+            EventId = _input.Id,
             Name = $"{baseRouteName} {counter}",
-            StartDate = Input.StartDate?.DateTime ?? DateTimeOffset.Now,
-            EndDate = Input.EndDate?.DateTime ?? DateTimeOffset.Now,
+            StartDate = _input.StartDate?.DateTime ?? DateTimeOffset.Now,
+            EndDate = _input.EndDate?.DateTime ?? DateTimeOffset.Now,
             StartDateTimeZoneId = timeZoneInfo.Id,
             EndDateTimeZoneId = timeZoneInfo.Id,
         };
@@ -87,31 +139,31 @@
         {
             Id = eventRoute.Id,
             Name = eventRoute.Name,
-            StartDate = new(eventRoute.StartDate, Input.StartDate?.TimeZone ?? TimeZoneInfo.Local),
-            EndDate = new(eventRoute.EndDate, Input.EndDate?.TimeZone ?? TimeZoneInfo.Local)
+            StartDate = new(eventRoute.StartDate, _input.StartDate?.TimeZone ?? TimeZoneInfo.Local),
+            EndDate = new(eventRoute.EndDate, _input.EndDate?.TimeZone ?? TimeZoneInfo.Local)
         };
 
         DbContext.Add(eventRoute);
         await DbContext.SaveChangesAsync();
 
-        Input.Routes.Add(eventRouteInput);
+        _input.Routes.Add(eventRouteInput);
     }
 
 
 
     private async Task NameChanged(string value)
     {
-        if (Input is null)
+        if (_input is null)
         {
             return;
         }
 
         var result = await DbContext.UpdatePropertyAsync<EventInput, Event, string>(
-                Input,
+                _input,
                 value,
                 x => x.Name,
                 x => x.Name,
-                x => x.Id == Input.Id,
+                x => x.Id == _input.Id,
                 nameValidationResult);
 
         if (result)
@@ -126,12 +178,12 @@
 
     private async Task StartDateChanged(DateTimePicker.DateTimeInput? value)
     {
-        if (Input is null || value is null)
+        if (_input is null || value is null)
         {
             return;
         }
-        Input.StartDate = value;
-        var eventToUpdate = await DbContext.Events.FindAsync(Input.Id);
+        _input.StartDate = value;
+        var eventToUpdate = await DbContext.Events.FindAsync(_input.Id);
         if (eventToUpdate is not null)
         {
             eventToUpdate.StartDate = value.DateTime;
@@ -142,12 +194,12 @@
 
     private async Task EndDateChanged(DateTimePicker.DateTimeInput? value)
     {
-        if (Input is null || value is null)
+        if (_input is null || value is null)
         {
             return;
         }
-        Input.EndDate = value;
-        var eventToUpdate = await DbContext.Events.FindAsync(Input.Id);
+        _input.EndDate = value;
+        var eventToUpdate = await DbContext.Events.FindAsync(_input.Id);
         if (eventToUpdate is not null)
         {
             eventToUpdate.EndDate = value.DateTime;
@@ -161,7 +213,7 @@
     {
         if (primary)
         {
-            await DialogInstance.CloseAsync(Input);
+            await DialogInstance.CloseAsync(_input);
         }
         else
         {

@@ -129,39 +129,12 @@
 
     private async Task EditEvent(Event e)
     {
-        var eventRoutes = await DbContext.EventRoutes
-            .Where(r => r.EventId == e.Id)
-            .Include(r => r.RoutePoints)
-            .ToListAsync();
-
-        var editEvent = new EventDialog.EventInput
-        {
-            Id = e.Id,
-            Name = e.Name,
-            StartDate = new(e.StartDate, e.StartDateTimeZoneId),
-            EndDate = new(e.EndDate, e.EndDateTimeZoneId),
-        };
-
-        editEvent.Routes.AddRange(eventRoutes.Select(r => new EventRouteItem.EventRouteInput
-        {
-            Id = r.Id,
-            Name = r.Name,
-            StartDate = new(r.StartDate, r.StartDateTimeZoneId),
-            EndDate = new(r.EndDate, r.EndDateTimeZoneId),
-            Points = r.RoutePoints.OrderBy(p => p.Sequene).Select(p => new EventRouteItem.EventRoutePointInput
-            {
-                Latitude = p.Latitude,
-                Longitude = p.Longitude,
-                Altitude = p.Altitude
-            }).ToList()
-        }));
-
         var result = await DialogService.ShowDialogAsync<EventDialog>(options =>
         {
             options.Modal = true;
             options.Alignment = DialogAlignment.End;
             options.Size = DialogSize.Full;
-            options.Parameters.Add("Input", editEvent);
+            options.Parameters.Add(nameof(EventDialog.EventId), e.Id);
 
             options.Header.Title = "Edit Event";
             options.Footer.PrimaryAction.ShortCut = "Ctrl+Enter";
