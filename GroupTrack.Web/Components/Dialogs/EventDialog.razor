@@ -26,18 +26,13 @@
             <DateTimePicker Label="End Date" Value="@_input.EndDate" ValueChanged="EndDateChanged" />
 
 
-            <FluentDivider />
 
-            <FluentStack Orientation="Orientation.Horizontal">
-                <FluentText>Routes</FluentText>
-                <FluentSpacer />
-                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
-            </FluentStack>
 
             @foreach (var route in _input.Routes)
             {
                 <EventRouteItem Route="@route" OnRouteDeleteClicked="OnRouteDeleteClicked" />
             }
+            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
         </FluentStack>
     }
 </FluentDialogBody>
