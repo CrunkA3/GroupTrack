@@ -7,7 +7,7 @@ namespace GroupTrack.Web.API.Endpoints;
 
 public static class PositionEndpoint
 {
-    public static void MapPositionEndpoints(this WebApplication app)
+    public static WebApplication MapPositionEndpoints(this WebApplication app)
     {
         var position = app.MapGroup("/api/position")
             .WithTags("Position")
@@ -20,6 +20,8 @@ public static class PositionEndpoint
 
         position.MapPut("/", UpdatePosition)
             .DisableAntiforgery();
+
+        return app;
     }
 
     private static async Task<IResult> UpdatePosition(PositionUpdateRequest request, IPositionService positionService, ClaimsPrincipal user)

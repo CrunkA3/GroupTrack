@@ -1,18 +1,38 @@
 ﻿import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
 
 const maps = new Map();
+const EVENTS_API = '/api/events';
+const POSITIONS_API = '/api/position';
+const UPDATE_INTERVAL = 10000;
+const athleteColors = [
+    '#FF3B30', '#007AFF', '#34C759', '#FF9500',
+    '#AF52DE', '#00C7BE', '#FF2D55', '#FFD60A'
+];
 
-export function initializeMap(containerId, eventId) {
+export function initializeMap(containerId, eventId = null) {
     const container = document.getElementById(containerId);
+    if (!container) return false;
 
-    if (!container) {
-        return false;
-    }
+    // Prevent duplicate maps and polling intervals on Blazor re-render.
+    removeMap(containerId);
+
+    const state = {
+        map: null,
+        disposed: false,
+        selectedEventId: eventId == null ? '' : String(eventId),
+        timerId: null,
+        requestController: null,
+        eventsController: null,
+        athleteMarkers: new Map(),
+        athleteColorMap: new Map(),
+        fitOnNextUpdate: true,
+        updateSequence: 0
+    };
 
     const map = new maplibregl.Map({
-        container: containerId,
+        container,
         zoom: 12,
-        center: [11.39085, 47.27574],
+        center: [11, 47],
         pitch: 70,
         hash: true,
         style: {
@@ -25,7 +45,6 @@ export function initializeMap(containerId, eventId) {
                     attribution: '&copy; OpenStreetMap Contributors',
                     maxzoom: 19
                 },
-                // Use a different source for terrain and hillshade layers, to improve render quality
                 terrainSource: {
                     type: 'raster-dem',
                     url: 'https://tiles.mapterhorn.com/tilejson.json'
@@ -36,11 +55,7 @@ export function initializeMap(containerId, eventId) {
                 }
             },
             layers: [
-                {
-                    id: 'osm',
-                    type: 'raster',
-                    source: 'osm'
-                },
+                { id: 'osm', type: 'raster', source: 'osm' },
                 {
                     id: 'hills',
                     type: 'hillshade',
@@ -49,125 +64,70 @@ export function initializeMap(containerId, eventId) {
                     paint: { 'hillshade-shadow-color': '#473B24' }
                 }
             ],
-            terrain: {
-                source: 'terrainSource',
-                exaggeration: 1
-            },
+            terrain: { source: 'terrainSource', exaggeration: 1 },
             sky: {}
         },
         maxZoom: 18,
         maxPitch: 85
     });
 
-    map.addControl(
-        new maplibregl.NavigationControl({
-            visualizePitch: true,
-            showZoom: true,
-            showCompass: true
-        })
-    );
+    state.map = map;
+    maps.set(containerId, state);
 
-    map.addControl(
-        new maplibregl.TerrainControl({
-            source: 'terrainSource',
-            exaggeration: 1
-        })
-    );
-
-
-
-    // ============================================
-    // Athlete tracking
-    // ============================================
-
-    const API_URL = '/api/position';
-    const UPDATE_INTERVAL = 10000;
-
-    // Farben für unterschiedliche Sportler
-    const athleteColors = [
-        '#FF3B30',
-        '#007AFF',
-        '#34C759',
-        '#FF9500',
-        '#AF52DE',
-        '#00C7BE',
-        '#FF2D55',
-        '#FFD60A'
-    ];
-
-    const athleteColorMap = new Map();
+    map.addControl(new maplibregl.NavigationControl({
+        visualizePitch: true,
+        showZoom: true,
+        showCompass: true
+    }));
+    map.addControl(new maplibregl.TerrainControl({
+        source: 'terrainSource',
+        exaggeration: 1
+    }));
 
     function getAthleteColor(itemId) {
-        if (!athleteColorMap.has(itemId)) {
-            const index = athleteColorMap.size % athleteColors.length;
-            athleteColorMap.set(itemId, athleteColors[index]);
+        if (!state.athleteColorMap.has(itemId)) {
+            const index = state.athleteColorMap.size % athleteColors.length;
+            state.athleteColorMap.set(itemId, athleteColors[index]);
         }
-
-        return athleteColorMap.get(itemId);
+        return state.athleteColorMap.get(itemId);
     }
 
-    // API-Positionen in GeoJSON umwandeln
+    function validPosition(itemId, position) {
+        if (itemId == null || !position) return false;
+        const { latitude, longitude } = position;
+        return Number.isFinite(latitude) && Number.isFinite(longitude) &&
+            latitude >= -90 && latitude <= 90 &&
+            longitude >= -180 && longitude <= 180 &&
+            !(latitude === 0 && longitude === 0);
+    }
+
     function createAthleteGeoJson(tracks) {
-
         const athletes = new Map();
-
         for (const track of tracks) {
-            const {
-                itemId,
-                userName,
-                displayName,
-                shortName,
-            } = track;
-
-            for (const position of track.positions) {
-                const {
-                    latitude,
-                    longitude
-                } = position;
-
-                // Ungültige Koordinaten ignorieren
-                if (
-                    !itemId ||
-                    !Number.isFinite(latitude) ||
-                    !Number.isFinite(longitude) ||
-                    latitude < -90 ||
-                    latitude > 90 ||
-                    longitude < -180 ||
-                    longitude > 180 ||
-                    (latitude === 0 && longitude === 0)
-                ) {
-                    continue;
-                }
-
+            const { itemId, userName, displayName, shortName } = track;
+            for (const position of track.positions ?? []) {
+                if (!validPosition(itemId, position)) continue;
                 if (!athletes.has(itemId)) {
                     athletes.set(itemId, {
                         name: userName,
-                        displayName: displayName,
-                        shortName: shortName,
+                        displayName,
+                        shortName,
                         coordinates: []
                     });
                 }
-
                 athletes.get(itemId).coordinates.push([
-                    longitude,
-                    latitude
+                    position.longitude, position.latitude
                 ]);
             }
         }
 
         const features = [];
-
         for (const [itemId, athlete] of athletes) {
-
-            // Eine Linie benötigt mindestens zwei Positionen
-            if (athlete.coordinates.length < 2) {
-                continue;
-            }
-
+            if (athlete.coordinates.length < 2) continue;
             features.push({
                 type: 'Feature',
                 properties: {
-                    itemId: itemId,
+                    itemId,
                     name: athlete.name,
                     displayName: athlete.displayName,
                     shortName: athlete.shortName,
@@ -179,245 +139,242 @@ export function initializeMap(containerId, eventId) {
                 }
             });
         }
-
-        return {
-            type: 'FeatureCollection',
-            features: features
-        };
+        return { type: 'FeatureCollection', features };
     }
 
-    // ============================================
-    // Athlete markers
-    // ============================================
-
-    const athleteMarkers = new Map();
-
     function updateAthleteMarkers(tracks) {
-
         const latestPositions = new Map();
-
-
-        // Letzte gültige Position jedes Sportlers ermitteln
         for (const track of tracks) {
-            const {
-                itemId,
-                userName,
-                displayName,
-                shortName,
-            } = track;
-
-            for (const position of track.positions) {
-
-                const {
-                    latitude,
-                    longitude
-                } = position;
-
-                if (
-                    !itemId ||
-                    !Number.isFinite(latitude) ||
-                    !Number.isFinite(longitude) ||
-                    latitude < -90 ||
-                    latitude > 90 ||
-                    longitude < -180 ||
-                    longitude > 180 ||
-                    (latitude === 0 && longitude === 0)
-                ) {
-                    continue;
-                }
-
+            const { itemId, userName, displayName, shortName } = track;
+            for (const position of track.positions ?? []) {
+                if (!validPosition(itemId, position)) continue;
                 latestPositions.set(itemId, {
-                    name: displayName,
-                    shortName: shortName,
-                    coordinates: [longitude, latitude]
+                    name: displayName || userName || String(itemId),
+                    shortName,
+                    coordinates: [position.longitude, position.latitude]
                 });
             }
         }
 
-        // Marker erstellen oder aktualisieren
         for (const [itemId, athlete] of latestPositions) {
-
-            const existingMarker = athleteMarkers.get(itemId);
-
-            if (existingMarker) {
-
-                // Bestehenden Marker verschieben
-                existingMarker.setLngLat(athlete.coordinates);
-
+            const existing = state.athleteMarkers.get(itemId);
+            if (existing) {
+                existing.setLngLat(athlete.coordinates);
+                existing.getPopup()?.setText(athlete.name);
+                existing.getElement().title = athlete.name;
             } else {
-
-                const color = getAthleteColor(itemId);
-
-                const popup = new maplibregl.Popup({
-                    offset: 25
-                }).setText(athlete.name || itemId);
-
-                const marker = new maplibregl.Marker({
-                    color: color
-                })
+                const marker = new maplibregl.Marker({ color: getAthleteColor(itemId) })
                     .setLngLat(athlete.coordinates)
-                    .setPopup(popup)
+                    .setPopup(new maplibregl.Popup({ offset: 25 }).setText(athlete.name))
                     .addTo(map);
-
-                // Tooltip beim Darüberfahren
-                marker.getElement().title = athlete.name || itemId;
-
-                athleteMarkers.set(itemId, marker);
+                marker.getElement().title = athlete.name;
+                state.athleteMarkers.set(itemId, marker);
             }
         }
 
-        // Marker entfernen, wenn Sportler nicht mehr vorkommen
-        for (const [itemId, marker] of athleteMarkers) {
-
+        for (const [itemId, marker] of state.athleteMarkers) {
             if (!latestPositions.has(itemId)) {
-
                 marker.remove();
-                athleteMarkers.delete(itemId);
+                state.athleteMarkers.delete(itemId);
             }
         }
+        return latestPositions;
     }
 
-
-    // Positionen von API laden
-    let isUpdatingPositions = false;
+    function clearAthletes() {
+        const source = map.getSource('athlete-routes');
+        source?.setData({ type: 'FeatureCollection', features: [] });
+        for (const marker of state.athleteMarkers.values()) marker.remove();
+        state.athleteMarkers.clear();
+        state.athleteColorMap.clear();
+    }
 
     async function updateAthletePositions() {
-
-        // Überlappende API-Aufrufe verhindern
-        if (isUpdatingPositions) {
+        if (state.disposed || !map.getSource('athlete-routes')) return;
+        if (!state.selectedEventId) {
+            clearAthletes();
             return;
         }
-
-        isUpdatingPositions = true;
-
+        // Abort previous request so a slow response cannot overwrite a newer event.
+        state.requestController?.abort();
+        const controller = new AbortController();
+        state.requestController = controller;
+        const sequence = ++state.updateSequence;
+        const requestedEventId = state.selectedEventId;
         try {
-
-            const response = await fetch(API_URL, {
-                cache: 'no-store'
+            const url = `${POSITIONS_API}?eventId=${encodeURIComponent(requestedEventId)}`;
+            const response = await fetch(url, {
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: controller.signal
             });
-
-            if (!response.ok) {
-                throw new Error(
-                    `API returned ${response.status}`
-                );
-            }
-
+            if (!response.ok) throw new Error(`Positions API returned ${response.status}`);
             const tracks = await response.json();
+            if (!Array.isArray(tracks)) throw new Error('Invalid tracks response');
+            if (state.disposed || sequence !== state.updateSequence ||
+                requestedEventId !== state.selectedEventId) return;
 
-            if (!Array.isArray(tracks)) {
-                throw new Error('Invalid tracks response');
-            }
-
-            // Strecken aktualisieren
             const geoJson = createAthleteGeoJson(tracks);
-
-            const source = map.getSource('athlete-routes');
-
-            if (source) {
-                source.setData(geoJson);
+            map.getSource('athlete-routes')?.setData(geoJson);
+            const latestPositions = updateAthleteMarkers(tracks);
+            if (state.fitOnNextUpdate) {
+                fitGpxBounds(map, geoJson, latestPositions);
+                if (geoJson.features.length || latestPositions.size) {
+                    state.fitOnNextUpdate = false;
+                }
             }
-
-            // Marker aktualisieren
-            updateAthleteMarkers(tracks);
-
-            // Auf alle GPX-Daten zoomen
-            fitGpxBounds(map, geoJson);
-
         } catch (error) {
-
-            console.error(
-                'Failed to update athlete positions:',
-                error
-            );
-
+            if (error.name !== 'AbortError' && !state.disposed) {
+                console.error('Failed to update athlete positions:', error);
+            }
         } finally {
-
-            isUpdatingPositions = false;
+            if (state.requestController === controller) state.requestController = null;
         }
     }
 
-    // Initialisierung nach dem Laden der Karte
-    map.on('load', () => {
+    function selectEvent(id) {
+        if (state.disposed) return;
+        const newId = id == null ? '' : String(id);
+        if (newId === state.selectedEventId) return;
+        state.selectedEventId = newId;
+        state.fitOnNextUpdate = true;
+        state.updateSequence++;
+        state.requestController?.abort();
+        if (map.getSource('athlete-routes')) {
+            clearAthletes();
+            void updateAthletePositions();
+        }
+    }
 
+    function createEventControl() {
+        return {
+            onAdd() {
+                this.container = document.createElement('div');
+                this.container.className = 'maplibregl-ctrl event-control';
+                Object.assign(this.container.style, {
+                    background: '#fff',
+                    borderRadius: '4px',
+                    padding: '8px',
+                    boxShadow: '0 1px 4px rgba(0,0,0,.3)',
+                    color: '#222'
+                });
+                this.select = document.createElement('select');
+                this.select.setAttribute('aria-label', 'Event auswählen');
+                this.select.style.maxWidth = '220px';
+                this.select.style.padding = '5px';
+                this.select.disabled = true;
+                this.select.add(new Option('Events werden geladen...', ''));
+                this.select.addEventListener('change', () => selectEvent(this.select.value));
+                this.container.appendChild(this.select);
+                void this.updateEvents();
+                return this.container;
+            },
+            async updateEvents() {
+                state.eventsController?.abort();
+                const controller = new AbortController();
+                state.eventsController = controller;
+                try {
+                    const response = await fetch(EVENTS_API, {
+                        cache: 'no-store',
+                        credentials: 'same-origin',
+                        signal: controller.signal
+                    });
+                    if (!response.ok) throw new Error(`Events API returned ${response.status}`);
+                    const events = await response.json();
+                    if (!Array.isArray(events)) throw new Error('Invalid events response');
+                    if (state.disposed || controller.signal.aborted) return;
+
+                    this.select.replaceChildren();
+                    this.select.add(new Option('Event auswählen', ''));
+                    for (const event of events) {
+                        if (event.id == null) continue;
+                        this.select.add(new Option(event.name ?? String(event.id), String(event.id)));
+                    }
+                    const currentExists = events.some(e => String(e.id) === state.selectedEventId);
+                    if (!currentExists && state.selectedEventId) selectEvent('');
+                    this.select.value = currentExists ? state.selectedEventId : '';
+                    this.select.disabled = events.length === 0;
+                    if (events.length === 0) this.select.options[0].text = 'Keine Events verfügbar';
+                } catch (error) {
+                    if (error.name !== 'AbortError' && !state.disposed) {
+                        console.error('Failed to load events:', error);
+                        this.select.replaceChildren(new Option('Events konnten nicht geladen werden', ''));
+                        this.select.disabled = true;
+                    }
+                } finally {
+                    if (state.eventsController === controller) state.eventsController = null;
+                }
+            },
+            onRemove() {
+                state.eventsController?.abort();
+                this.container.remove();
+            }
+        };
+    }
+
+    map.addControl(createEventControl(), 'top-left');
+
+    map.on('load', () => {
+        if (state.disposed) return;
         map.addSource('athlete-routes', {
             type: 'geojson',
-            data: {
-                type: 'FeatureCollection',
-                features: []
-            }
+            data: { type: 'FeatureCollection', features: [] }
         });
-
         map.addLayer({
             id: 'athlete-routes-layer',
             type: 'line',
             source: 'athlete-routes',
-            layout: {
-                'line-join': 'round',
-                'line-cap': 'round'
-            },
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
             paint: {
                 'line-color': ['get', 'color'],
                 'line-width': 5,
                 'line-opacity': 0.9
             }
         });
-
-        // Sofort Positionen laden
-        updateAthletePositions();
-
-        // Anschließend regelmäßig aktualisieren
-        setInterval(
-            updateAthletePositions,
-            UPDATE_INTERVAL
-        );
+        void updateAthletePositions();
+        state.timerId = setInterval(updateAthletePositions, UPDATE_INTERVAL);
     });
-
 
     return true;
 }
 
-
-function fitGpxBounds(map, geoJson) {
+function fitGpxBounds(map, geoJson, latestPositions = new Map()) {
     const bounds = new maplibregl.LngLatBounds();
     let pointCount = 0;
-
     for (const feature of geoJson.features) {
         const geometry = feature.geometry;
-
         if (geometry.type === 'Point') {
             bounds.extend(geometry.coordinates);
             pointCount++;
-        }
-        else if (geometry.type === 'LineString') {
+        } else if (geometry.type === 'LineString') {
             for (const coordinate of geometry.coordinates) {
                 bounds.extend(coordinate);
                 pointCount++;
             }
         }
     }
-
-    if (pointCount === 0)
-        return;
-
+    for (const athlete of latestPositions.values()) {
+        bounds.extend(athlete.coordinates);
+        pointCount++;
+    }
+    if (pointCount === 0) return;
     if (pointCount === 1) {
         map.setCenter(bounds.getCenter());
         map.setZoom(14);
-    }
-    else {
-        map.fitBounds(bounds, {
-            padding: 40,
-            maxZoom: 15,
-            duration: 0
-        });
+    } else {
+        map.fitBounds(bounds, { padding: 40, maxZoom: 15, duration: 0 });
     }
 }
 
-
 export function removeMap(containerId) {
-    const map = maps.get(containerId);
-
-    if (map) {
-        map.remove();
-        maps.delete(containerId);
-    }
+    const state = maps.get(containerId);
+    if (!state) return;
+    state.disposed = true;
+    if (state.timerId !== null) clearInterval(state.timerId);
+    state.requestController?.abort();
+    state.eventsController?.abort();
+    for (const marker of state.athleteMarkers.values()) marker.remove();
+    state.athleteMarkers.clear();
+    state.map.remove();
+    maps.delete(containerId);
 }

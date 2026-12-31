@@ -28,6 +28,7 @@ builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 builder.Services.AddScoped<ApiTokenService>();
 builder.Services.AddScoped<IPositionService, PositionService>();
+builder.Services.AddScoped<IEventService, EventService>();
 
 
 builder.Services
@@ -124,7 +125,8 @@ app.MapRazorComponents<App>()
 app.MapDefaultEndpoints();
 app.MapAdditionalIdentityEndpoints();
 
-app.MapPositionEndpoints();
+app.MapPositionEndpoints()
+    .MapEventEndpoints();
 
 var supportedCultures = new[] { "en-US", "de-DE" };
 var localizationOptions = new RequestLocalizationOptions()
