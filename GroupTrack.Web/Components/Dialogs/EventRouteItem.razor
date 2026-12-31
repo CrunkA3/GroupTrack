@@ -305,8 +305,6 @@
 
     async Task OnRouteChanged()
     {
-        mapInitialized = false;
-
         var newPoints = Gpx?.GetSelectedRoutePoints().Select(p => new EventRoutePoint
         {
             EventRouteId = Route!.Id,
@@ -315,6 +313,8 @@
             Latitude = (float)p.Lat,
             Altitude = (float?)p.Elevation,
         }).ToList() ?? new List<EventRoutePoint>();
+
+        mapInitialized = false;
 
         DbContext.AddRange(newPoints);
 
