@@ -18,6 +18,11 @@ public static class EventEndpoint
             .Produces<IEnumerable<Event>>()
             .DisableAntiforgery();
 
+        position.MapGet("/{eventId:guid}/routes", GetEventRoutesAsync)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .Produces<IEnumerable<EventRouteResponse>>()
+            .DisableAntiforgery();
+
         return app;
     }
 
@@ -31,5 +36,15 @@ public static class EventEndpoint
         }
         var events = await eventService.GetEventsAsync(userId);
         return Results.Ok(events);
+    }
+
+    private static async Task<IResult> GetEventRoutesAsync(Guid eventId, IEventService eventService, ClaimsPrincipal user)
+    {
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Results.Unauthorized();
+        }
+        return Results.Ok(await eventService.GetEventRoutesAsync(userId, eventId));
     }
 }

@@ -26,6 +26,23 @@ public partial class EventService(ILogger<EventService> logger, ApplicationDbCon
         return events;
     }
 
+    public async Task<IEnumerable<EventRouteResponse>> GetEventRoutesAsync(string userId, Guid eventId)
+    {
+        var routes = await _dbContext.EventRoutes
+            .Where(r => r.EventId == eventId && _dbContext.EventAcls.Any(a => a.EventId == eventId && a.UserId == userId && a.AccessLevel >= EventAccessLevel.Read))
+            .OrderBy(r => r.Name)
+            .Select(r => new
+            {
+                r.Id,
+                r.Name,
+                Points = r.RoutePoints.OrderBy(p => p.Sequene).Select(p => new { p.Longitude, p.Latitude }).ToList()
+            })
+            .ToListAsync();
+
+        return routes.Select(r => new EventRouteResponse(
+            r.Id, r.Name, r.Points.Select(p => new double[] { p.Longitude, p.Latitude }).ToList()));
+    }
+
 
 
     [LoggerMessage(Level = LogLevel.Trace, Message = "Retrieving events for ID: {UserId}. Total events found: {Count}")]
