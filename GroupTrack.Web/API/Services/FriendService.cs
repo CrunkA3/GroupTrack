@@ -130,6 +130,7 @@ public class FriendService(ApplicationDbContext dbContext, AccessTransaction tra
     public async Task<List<Friend>> GetFriendsAsync(string userId)
     {
         return await _dbContext.Friends
+            .AsNoTracking()
             .Include(f => f.FriendUser)
             .Where(f => f.OwnerId == userId)
             .OrderBy(f => f.FriendUser.DisplayName)
