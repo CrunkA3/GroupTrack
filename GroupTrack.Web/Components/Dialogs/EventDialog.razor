@@ -97,13 +97,15 @@
         var e = await DbContext.Events.FindAsync(EventId);
         if (e is null)
         {
-            throw new InvalidOperationException($"Event with ID {EventId} not found.");
+            await DialogInstance.CloseAsync("closed");
+            return;
         }
 
         _access = await AccessService.GetAccessAsync(_userId, e.Id);
         if (_access < EventAccessLevel.Read)
         {
-            throw new UnauthorizedAccessException();
+            await DialogInstance.CloseAsync("closed");
+            return;
         }
 
 
