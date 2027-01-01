@@ -95,6 +95,10 @@
                 .Where(f => !taken.Contains(f.FriendId))
                 .Select(f => (f.FriendId, Name(f.FriendUser)))
                 .ToList();
+            if (!taken.Contains(_userId))
+            {
+                _candidates.Insert(0, (_userId, "Ich"));
+            }
         }
         _participants = participants;
         _candidates = candidates;
