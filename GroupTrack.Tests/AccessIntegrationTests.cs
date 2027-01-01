@@ -210,7 +210,6 @@ public class AccessIntegrationTests
         var builder = new SqlConnectionStringBuilder(connection) { InitialCatalog = databaseName };
         IDbContextFactory<ApplicationDbContext> factory = new TestFactory(new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseSqlServer(builder.ConnectionString)
-            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning))
             .Options);
         await using var db = await factory.CreateDbContextAsync();
         try { await db.Database.MigrateAsync(); await test(factory); }
