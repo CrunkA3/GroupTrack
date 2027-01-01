@@ -14,16 +14,20 @@ public partial class EventService(ILogger<EventService> logger, ApplicationDbCon
 
     public async Task<IEnumerable<Event>> GetEventsAsync(string userId)
     {
-        var events = await _dbContext.EventAcls
-            .Where(p => p.UserId == userId)
+        var friends = _dbContext.Friends
+            .Where(f => f.FriendId == userId && f.ShareAllAccessLevel >= EventAccessLevel.Read);
+
+
+        var eventsDirect = await _dbContext.EventAcls
+            .Where(p => (p.UserId == userId && p.AccessLevel >= EventAccessLevel.Read) || friends.Any(f => f.OwnerId == p.UserId && p.AccessLevel == EventAccessLevel.Write))
             .Include(p => p.Event)
             .Select(p => p.Event)
             .Distinct()
             .ToListAsync();
 
-        LogRetrievingEvents(userId, events.Count);
+        LogRetrievingEvents(userId, eventsDirect.Count);
 
-        return events;
+        return eventsDirect;
     }
 
     public async Task<IEnumerable<EventRouteResponse>> GetEventRoutesAsync(string userId, Guid eventId)

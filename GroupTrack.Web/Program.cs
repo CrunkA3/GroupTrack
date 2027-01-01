@@ -29,7 +29,7 @@ builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuth
 builder.Services.AddScoped<ApiTokenService>();
 builder.Services.AddScoped<IPositionService, PositionService>();
 builder.Services.AddScoped<IEventService, EventService>();
-
+builder.Services.AddScoped<FriendService>();
 
 builder.Services
     .AddAuthentication(options =>
