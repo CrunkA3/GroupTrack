@@ -29,7 +29,7 @@ public partial class EventService(ILogger<EventService> logger, ApplicationDbCon
     public async Task<IEnumerable<EventRouteResponse>> GetEventRoutesAsync(string userId, Guid eventId)
     {
         var routes = await _dbContext.EventRoutes
-            .Where(r => r.EventId == eventId && _dbContext.EventAcls.Any(a => a.EventId == eventId && a.UserId == userId))
+            .Where(r => r.EventId == eventId && _dbContext.EventAcls.Any(a => a.EventId == eventId && a.UserId == userId && a.AccessLevel >= EventAccessLevel.Read))
             .OrderBy(r => r.Name)
             .Select(r => new
             {
