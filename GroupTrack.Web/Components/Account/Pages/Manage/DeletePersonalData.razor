@@ -74,6 +74,8 @@
             return;
         }
 
+        await using var transaction = await DbContext.Database.BeginTransactionAsync();
+
         // Friend.FriendId has no cascade (SQL Server multiple cascade paths)
         await DbContext.Friends.Where(f => f.FriendId == user.Id).ExecuteDeleteAsync();
 
@@ -82,6 +84,8 @@
         {
             throw new InvalidOperationException("Unexpected error occurred deleting user.");
         }
+
+        await transaction.CommitAsync();
 
         await SignInManager.SignOutAsync();
 
