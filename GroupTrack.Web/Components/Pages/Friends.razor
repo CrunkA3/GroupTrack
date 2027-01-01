@@ -135,8 +135,15 @@ else
 
     private async Task CopyAsync(string link)
     {
-        await JS.InvokeVoidAsync("navigator.clipboard.writeText", link);
-        message = "Link kopiert.";
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", link);
+            message = "Link kopiert.";
+        }
+        catch (JSException)
+        {
+            message = "Kopieren nicht möglich. Bitte markiere den Link und kopiere ihn manuell.";
+        }
     }
 
     private async Task ShareWhatsAppAsync(string link)
