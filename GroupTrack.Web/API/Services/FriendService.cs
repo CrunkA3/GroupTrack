@@ -89,37 +89,18 @@ public class FriendService(ApplicationDbContext dbContext, AccessTransaction tra
             new Friend { OwnerId = invite.CreatorId, FriendId = userId },
             new Friend { OwnerId = userId, FriendId = invite.CreatorId }
         };
-        try
+        // Atomically claim the invite so it can only be used once
+        var claimed = await _dbContext.Invites
+            .Where(i => i.Id == invite.Id && i.UsedAt == null && i.RevokedAt == null && i.ExpiresAt > DateTimeOffset.UtcNow)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(i => i.UsedAt, DateTimeOffset.UtcNow)
+                .SetProperty(i => i.UsedByUserId, userId));
+        if (claimed == 0)
         {
-            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
-
-            // Atomically claim the invite so it can only be used once
-            var claimed = await _dbContext.Invites
-                .Where(i => i.Id == invite.Id && i.UsedAt == null && i.RevokedAt == null && i.ExpiresAt > DateTimeOffset.UtcNow)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(i => i.UsedAt, DateTimeOffset.UtcNow)
-                    .SetProperty(i => i.UsedByUserId, userId));
-            if (claimed == 0)
-            {
-                return new(AcceptInviteResult.NotFound, null);
-            }
-
-            _dbContext.Friends.AddRange(friendships);
-            await _dbContext.SaveChangesAsync();
-            await transaction.CommitAsync();
+            return new(AcceptInviteResult.NotFound, null);
         }
-        catch (DbUpdateException)
-        {
-            foreach (var friendship in friendships)
-            {
-                _dbContext.Entry(friendship).State = EntityState.Detached;
-            }
-            if (await AreFriendsAsync(userId, invite.CreatorId))
-            {
-                return new(AcceptInviteResult.AlreadyFriends, invite.Creator);
-            }
-            throw;
-        }
+
+        _dbContext.Friends.AddRange(friendships);
 
         return new(AcceptInviteResult.Accepted, invite.Creator);
     }
