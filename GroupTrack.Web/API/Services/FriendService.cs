@@ -17,7 +17,7 @@ public record AcceptInviteOutcome(AcceptInviteResult Result, ApplicationUser? In
 
 public class FriendService(ApplicationDbContext dbContext)
 {
-    private static readonly TimeSpan InviteLifetime = TimeSpan.FromDays(7);
+    public static readonly TimeSpan InviteLifetime = TimeSpan.FromDays(7);
 
     private readonly ApplicationDbContext _dbContext = dbContext;
 
@@ -79,6 +79,7 @@ public class FriendService(ApplicationDbContext dbContext)
 
 
 
+
     /// <summary>
     /// Finds an invite by its token.
     /// </summary>
@@ -101,7 +102,7 @@ public class FriendService(ApplicationDbContext dbContext)
     /// <param name="token">The token of the invite to accept.</param>
     /// <param name="userId">The ID of the user accepting the invite.</param>
     /// <returns>The outcome of the invite acceptance.</returns>
-    private async Task<AcceptInviteOutcome> AcceptInviteAsync(string token, string userId)
+    public async Task<AcceptInviteOutcome> AcceptInviteAsync(string token, string userId)
     {
         var invite = await FindInviteAsync(token);
         if (invite is null || invite.RevokedAt is not null || invite.UsedAt is not null)

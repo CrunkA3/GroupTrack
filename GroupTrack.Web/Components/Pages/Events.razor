@@ -3,6 +3,7 @@
 @attribute [Authorize]
 
 @using System.Security.Claims
+@using GroupTrack.Web.API.Services
 @using GroupTrack.Web.Components.Dialogs
 @using GroupTrack.Web.Data
 @using Microsoft.AspNetCore.Authorization
@@ -11,6 +12,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject AuthenticationStateProvider AuthStateProvider
+@inject EventService EventService
 
 @rendermode InteractiveServer
 
@@ -71,7 +73,7 @@
 
     private string? userId;
 
-    private List<Event>? _events;
+    private IEnumerable<Event>? _events;
 
     private IQueryable<Event>? events => _events?.AsQueryable().OrderBy(e => e.StartDate);
 
@@ -89,7 +91,13 @@
 
     private async Task LoadEventsAsync()
     {
-        _events = DbContext.Events.ToList();
+        if (string.IsNullOrEmpty(userId))
+        {
+            _events = new List<Event>();
+            return;
+        }
+
+        _events = await EventService.GetEventsAsync(userId);
     }
 
 
@@ -129,6 +137,8 @@
 
     private async Task EditEvent(Event e)
     {
+        var canDelete = !string.IsNullOrEmpty(userId) && await EventService.IsAdminAsync(userId, e.Id);
+
         var result = await DialogService.ShowDialogAsync<EventDialog>(options =>
         {
             options.Modal = true;
@@ -139,7 +149,7 @@
             options.Header.Title = "Edit Event";
             options.Footer.PrimaryAction.ShortCut = "Ctrl+Enter";
 
-            options.Footer.SecondaryAction.Visible = true;
+            options.Footer.SecondaryAction.Visible = canDelete;
             options.Footer.SecondaryAction.Label = "Delete";
         });
 

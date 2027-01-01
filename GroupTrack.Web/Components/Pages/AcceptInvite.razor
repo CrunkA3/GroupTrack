@@ -1,0 +1,86 @@
+﻿@page "/invite/{Token}"
+
+@attribute [Authorize]
+
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
+@using Microsoft.AspNetCore.Authorization
+
+@inject FriendService FriendService
+@inject NavigationManager NavigationManager
+
+@rendermode InteractiveServer
+
+<PageTitle>Einladung</PageTitle>
+
+<div style="max-width: 600px;">
+    <h3>Einladung</h3>
+
+    @if (!loaded)
+    {
+        <FluentSpinner />
+    }
+    else if (outcome is not null)
+    {
+        <FluentMessageBar Intent="@(outcome.Result is AcceptInviteResult.Accepted or AcceptInviteResult.AlreadyFriends ? MessageBarIntent.Success : MessageBarIntent.Warning)">
+            @ResultText()
+        </FluentMessageBar>
+        <FluentButton Appearance="ButtonAppearance.Primary" Style="margin-top: 16px;" OnClick="@(() => NavigationManager.NavigateTo("friends"))">Zu meinen Freunden</FluentButton>
+    }
+    else
+    {
+        <p><strong>@InviterName</strong> möchte sich mit dir verbinden.</p>
+        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@isBusy" OnClick="AcceptAsync">Einladung annehmen</FluentButton>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string Token { get; set; } = string.Empty;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private bool loaded;
+    private bool isBusy;
+    private string InviterName = string.Empty;
+    private AcceptInviteOutcome? outcome;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var invite = await FriendService.FindInviteAsync(Token);
+        if (invite is null || !invite.IsActive(DateTimeOffset.UtcNow))
+        {
+            outcome = new(invite is null || invite.UsedAt is not null || invite.RevokedAt is not null ? AcceptInviteResult.NotFound : AcceptInviteResult.Expired, null);
+        }
+        else
+        {
+            InviterName = string.IsNullOrEmpty(invite.Creator.DisplayName) ? invite.Creator.UserName ?? string.Empty : invite.Creator.DisplayName;
+        }
+        loaded = true;
+    }
+
+    private async Task AcceptAsync()
+    {
+        isBusy = true;
+        try
+        {
+            var state = await AuthenticationStateTask;
+            var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException();
+            outcome = await FriendService.AcceptInviteAsync(Token, userId);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private string ResultText() => outcome!.Result switch
+    {
+        AcceptInviteResult.Accepted => $"Du bist jetzt mit {InviterName} befreundet.",
+        AcceptInviteResult.AlreadyFriends => $"Ihr seid bereits befreundet.",
+        AcceptInviteResult.OwnInvite => "Das ist dein eigener Einladungslink.",
+        AcceptInviteResult.Expired => "Diese Einladung ist abgelaufen.",
+        _ => "Diese Einladung ist ungültig oder wurde bereits verwendet."
+    };
+}
