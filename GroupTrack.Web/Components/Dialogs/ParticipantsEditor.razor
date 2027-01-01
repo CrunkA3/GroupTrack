@@ -97,7 +97,7 @@
                 .ToList();
             if (!taken.Contains(_userId))
             {
-                _candidates.Insert(0, (_userId, "Ich"));
+                candidates.Insert(0, (_userId, "Ich"));
             }
         }
         _participants = participants;
