@@ -1,4 +1,7 @@
 ﻿@using System.ComponentModel.DataAnnotations
+@using System.Data.Common
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
 @using GroupTrack.Web.Components.Shared
 @using GroupTrack.Web.Data
 @using GroupTrack.Web.Gpx
@@ -8,7 +11,7 @@
 
 @implements IAsyncDisposable
 
-@inject ApplicationDbContext DbContext
+@inject EventAccessService AccessService
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 
@@ -22,6 +25,11 @@
     else
     {
         <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2" VerticalGap="2">
+            @if (_error is not null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error">@_error</FluentMessageBar>
+            }
+
             <FluentTextInput Label="Route" Value="@Route.Name" Style="max-width: 100%;"
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
@@ -91,6 +99,8 @@
 
             }
 
+            <ParticipantsEditor RouteId="@Route!.Id" CanEdit="true" />
+
             <FluentButton BackgroundColor="var(--error)" IconStart="@(new Icons.Regular.Size20.Delete())" OnClick="@(() => OnDeleteClicked(Route!.Id))">
                 Delete
             </FluentButton>
@@ -108,7 +118,15 @@
 
 
     [Parameter, EditorRequired]
+    public Guid EventId { get; set; }
+
+    [Parameter, EditorRequired]
     public EventRouteInput? Route { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private string? _error;
     
     [Parameter, EditorRequired]
     public EventCallback<Guid> OnRouteDeleteClicked { get; set; }
@@ -165,17 +183,26 @@
     private async Task SwitchSelected(GpxTrack track)
     {
         track.IsSelected = !track.IsSelected;
-        await OnRouteChanged();
+        if (!await OnRouteChanged())
+        {
+            track.IsSelected = !track.IsSelected;
+        }
     }
     private async Task SwitchSelected(GpxRoute route)
     {
         route.IsSelected = !route.IsSelected;
-        await OnRouteChanged();
+        if (!await OnRouteChanged())
+        {
+            route.IsSelected = !route.IsSelected;
+        }
     }
     private async Task SwitchSelected(GpxWaypoint waypoint)
     {
         waypoint.IsSelected = !waypoint.IsSelected;
-        await OnRouteChanged();
+        if (!await OnRouteChanged())
+        {
+            waypoint.IsSelected = !waypoint.IsSelected;
+        }
     }
 
 
@@ -238,13 +265,14 @@
             return;
         }
 
-        var result = await DbContext.UpdatePropertyAsync<EventRouteInput, EventRoute, string>(
+        var result = false;
+        await MutateAsync(async db => result = await db.UpdatePropertyAsync<EventRouteInput, EventRoute, string>(
                 Route,
                 value,
                 x => x.Name,
                 x => x.Name,
-                x => x.Id == Route.Id,
-                nameValidationResult);
+                x => x.Id == Route.Id && x.EventId == EventId,
+                nameValidationResult));
 
         if (result)
         {
@@ -262,13 +290,15 @@
             return;
         }
         Route.StartDate = value;
-        var routeToUpdate = await DbContext.EventRoutes.FindAsync(Route.Id);
-        if (routeToUpdate is not null)
+        await MutateAsync(async db =>
         {
-            routeToUpdate.StartDate = value.DateTime;
-            routeToUpdate.StartDateTimeZoneId = value.TimeZone.Id;
-            await DbContext.SaveChangesAsync();
-        }
+            var routeToUpdate = await db.EventRoutes.FirstOrDefaultAsync(r => r.Id == Route.Id && r.EventId == EventId);
+            if (routeToUpdate is not null)
+            {
+                routeToUpdate.StartDate = value.DateTime;
+                routeToUpdate.StartDateTimeZoneId = value.TimeZone.Id;
+            }
+        });
     }
 
     private async Task EndDateChanged(DateTimePicker.DateTimeInput? value)
@@ -278,13 +308,15 @@
             return;
         }
         Route.EndDate = value;
-        var routeToUpdate = await DbContext.EventRoutes.FindAsync(Route.Id);
-        if (routeToUpdate is not null)
+        await MutateAsync(async db =>
         {
-            routeToUpdate.EndDate = value.DateTime;
-            routeToUpdate.EndDateTimeZoneId = value.TimeZone.Id;
-            await DbContext.SaveChangesAsync();
-        }
+            var routeToUpdate = await db.EventRoutes.FirstOrDefaultAsync(r => r.Id == Route.Id && r.EventId == EventId);
+            if (routeToUpdate is not null)
+            {
+                routeToUpdate.EndDate = value.DateTime;
+                routeToUpdate.EndDateTimeZoneId = value.TimeZone.Id;
+            }
+        });
     }
 
 
@@ -298,12 +330,15 @@
         if (file.Stream is not null)
         {
             Gpx = await GpxReader.LoadAsync(file.Stream);
-            await OnRouteChanged();
+            if (!await OnRouteChanged())
+            {
+                Gpx = null;
+            }
         }
     }
 
 
-    async Task OnRouteChanged()
+    async Task<bool> OnRouteChanged()
     {
         var newPoints = Gpx?.GetSelectedRoutePoints().Select(p => new EventRoutePoint
         {
@@ -316,10 +351,37 @@
 
         mapInitialized = false;
 
-        DbContext.AddRange(newPoints);
+        return await MutateAsync(async db =>
+        {
+            if (!await db.EventRoutes.AnyAsync(r => r.Id == Route!.Id && r.EventId == EventId))
+            {
+                throw new InvalidOperationException("Route not found.");
+            }
+            await db.EventRoutePoints.Where(rp => rp.EventRouteId == Route!.Id).ExecuteDeleteAsync();
+            db.AddRange(newPoints);
+        });
+    }
 
-        await DbContext.EventRoutePoints.Where(rp => rp.EventRouteId == Route!.Id).ExecuteDeleteAsync();
-        await DbContext.SaveChangesAsync();
+    private async Task<bool> MutateAsync(Func<ApplicationDbContext, Task> mutate)
+    {
+        _error = null;
+        try
+        {
+            var state = await AuthenticationStateTask;
+            var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+            await AccessService.ExecuteAuthorizedAsync(userId, EventId, EventAccessLevel.Write, mutate);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _error = "You no longer have permission to make this change.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbUpdateException or DbException)
+        {
+            _error = "The change could not be saved. Please try again.";
+        }
+        StateHasChanged();
+        return false;
     }
 
 

@@ -1,0 +1,194 @@
+@using System.Data.Common
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
+@using GroupTrack.Web.Data
+@using Microsoft.EntityFrameworkCore
+
+@inject EventAccessService AccessService
+@inject FriendService FriendService
+@inject IDialogService DialogService
+
+<FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
+    <FluentText Weight="TextWeight.Semibold">Teilnehmer</FluentText>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error">@_error</FluentMessageBar>
+    }
+
+    @if (!_accessRevoked && !_unavailable && _participants.Count == 0)
+    {
+        <FluentText Size="TextSize.Size200">Keine Teilnehmer.</FluentText>
+    }
+
+    @if (!_accessRevoked && !_unavailable)
+    {
+        @foreach (var p in _participants)
+        {
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+                <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                    <FluentText>@Name(p.User)</FluentText>
+                    @if (CanEdit)
+                    {
+                        <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Dismiss())" OnClick="@(() => RemoveAsync(p.UserId))" />
+                    }
+                </FluentStack>
+                @if (CanEdit && p.GrantedByUserId is null)
+                {
+                    <FluentText Size="TextSize.Size200">Diese ältere Teilnahme hat einen unbekannten Ursprung.</FluentText>
+                    <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => ResolveLegacyAsync(p.UserId, Name(p.User)))">Unabhängig von Freundschaften behalten</FluentButton>
+                }
+            </FluentStack>
+        }
+    }
+
+    @if (!_accessRevoked && !_unavailable && CanEdit && _candidates.Count > 0)
+    {
+        <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+            <select @bind="_selected">
+                <option value="">Person auswählen…</option>
+                @foreach (var (id, name) in _candidates)
+                {
+                    <option value="@id">@name</option>
+                }
+            </select>
+            <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@string.IsNullOrEmpty(_selected)" OnClick="AddAsync">Hinzufügen</FluentButton>
+        </FluentStack>
+    }
+</FluentStack>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid RouteId { get; set; }
+
+    [Parameter]
+    public bool CanEdit { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private string _userId = string.Empty;
+    private string? _selected;
+    private string? _error;
+    private bool _accessRevoked;
+    private bool _unavailable;
+    private List<EventParticipant> _participants = [];
+    private List<(string Id, string Name)> _candidates = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateTask;
+        _userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        await LoadSafelyAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var participants = await AccessService.GetParticipantsAsync(_userId, RouteId);
+        var candidates = new List<(string Id, string Name)>();
+
+        if (CanEdit)
+        {
+            var taken = participants.Select(p => p.UserId).ToHashSet();
+            var friends = await FriendService.GetFriendsAsync(_userId);
+            candidates = friends
+                .Where(f => !taken.Contains(f.FriendId))
+                .Select(f => (f.FriendId, Name(f.FriendUser)))
+                .ToList();
+            if (!taken.Contains(_userId))
+            {
+                candidates.Insert(0, (_userId, "Ich"));
+            }
+        }
+        _participants = participants;
+        _candidates = candidates;
+        _unavailable = false;
+        _selected = null;
+    }
+
+    private async Task AddAsync()
+    {
+        if (string.IsNullOrEmpty(_selected))
+        {
+            return;
+        }
+        var selected = _selected;
+        await RunAsync(() => AccessService.AddParticipantAsync(_userId, RouteId, selected));
+    }
+
+    private async Task RemoveAsync(string participantUserId)
+    {
+        await RunAsync(() => AccessService.RemoveParticipantAsync(_userId, RouteId, participantUserId));
+    }
+
+    private async Task ResolveLegacyAsync(string participantUserId, string participantName)
+    {
+        var result = await DialogService.ShowConfirmationAsync(
+            "Ältere Teilnahme behalten",
+            $"Die ältere Teilnahme von {participantName} bleibt unabhängig von Freundschaften bestehen, auch wenn eine Freundschaft beendet wird. Fortfahren?",
+            "Behalten", "Abbrechen");
+        if (!result.Cancelled)
+        {
+            await RunAsync(() => AccessService.ResolveLegacyParticipantAsync(_userId, RouteId, participantUserId));
+        }
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (_accessRevoked || _unavailable)
+        {
+            return;
+        }
+        _error = null;
+        try
+        {
+            await action();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception ex) when (ex is DbUpdateException or DbException)
+        {
+            _error = "Die Änderung konnte nicht gespeichert werden. Bitte versuche es erneut.";
+        }
+        await LoadSafelyAsync();
+    }
+
+    private async Task LoadSafelyAsync()
+    {
+        try
+        {
+            await LoadAsync();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            _participants.Clear();
+            _candidates.Clear();
+            _selected = null;
+            _unavailable = true;
+            _error = "Die Teilnehmer konnten nicht geladen werden.";
+        }
+    }
+
+    private void AccessRevoked()
+    {
+        _accessRevoked = true;
+        _participants.Clear();
+        _candidates.Clear();
+        _selected = null;
+        _error = "Deine Berechtigung hat sich geändert. Schließe den Dialog und öffne ihn erneut.";
+    }
+
+    private static string Name(ApplicationUser user)
+        => string.IsNullOrEmpty(user.DisplayName) ? user.UserName ?? string.Empty : user.DisplayName;
+}

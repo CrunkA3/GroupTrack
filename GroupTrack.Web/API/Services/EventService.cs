@@ -5,21 +5,17 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GroupTrack.Web.API.Services;
 
-public partial class EventService(ILogger<EventService> logger, ApplicationDbContext dbContext) : IEventService
+public partial class EventService(ILogger<EventService> logger, ApplicationDbContext dbContext, EventAccessService accessService) : IEventService
 {
     private readonly ILogger _logger = logger;
     private readonly ApplicationDbContext _dbContext = dbContext;
+    private readonly EventAccessService _accessService = accessService;
 
 
 
     public async Task<IEnumerable<Event>> GetEventsAsync(string userId)
     {
-        var events = await _dbContext.EventAcls
-            .Where(p => p.UserId == userId)
-            .Include(p => p.Event)
-            .Select(p => p.Event)
-            .Distinct()
-            .ToListAsync();
+        var events = await _accessService.VisibleEvents(userId).ToListAsync();
 
         LogRetrievingEvents(userId, events.Count);
 
@@ -28,8 +24,13 @@ public partial class EventService(ILogger<EventService> logger, ApplicationDbCon
 
     public async Task<IEnumerable<EventRouteResponse>> GetEventRoutesAsync(string userId, Guid eventId)
     {
+        if (!await _accessService.HasAccessAsync(userId, eventId, EventAccessLevel.Read))
+        {
+            return [];
+        }
+
         var routes = await _dbContext.EventRoutes
-            .Where(r => r.EventId == eventId && _dbContext.EventAcls.Any(a => a.EventId == eventId && a.UserId == userId && a.AccessLevel >= EventAccessLevel.Read))
+            .Where(r => r.EventId == eventId)
             .OrderBy(r => r.Name)
             .Select(r => new
             {

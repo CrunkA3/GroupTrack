@@ -1,0 +1,177 @@
+@page "/friends"
+
+@attribute [Authorize]
+
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
+@using GroupTrack.Web.Data
+@using Microsoft.AspNetCore.Authorization
+
+@inject FriendService FriendService
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JS
+
+@rendermode InteractiveServer
+
+<PageTitle>Freunde</PageTitle>
+
+<FluentStack HorizontalGap="2">
+    <h3>Freunde</h3>
+    <FluentSpacer />
+    <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@isBusy" OnClick="CreateInviteAsync">Einladungslink erstellen</FluentButton>
+</FluentStack>
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <FluentMessageBar Intent="MessageBarIntent.Info">@message</FluentMessageBar>
+}
+
+<h4>Offene Einladungen</h4>
+<p>Einladungslinks sind einmalig verwendbar und @FriendService.InviteLifetime.Days Tage gültig.</p>
+
+@if (invites.Count == 0)
+{
+    <FluentText>Keine offenen Einladungen.</FluentText>
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+        @foreach (var invite in invites)
+        {
+            var link = GetLink(invite);
+            <FluentCard>
+                <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+                    <FluentTextInput Value="@link" ReadOnly="true" Style="width: 100%;" />
+                    <FluentText Size="TextSize.Size200">Gültig bis @invite.ExpiresAt.ToLocalTime().ToString("g")</FluentText>
+                    <FluentStack HorizontalGap="8">
+                        <FluentButton OnClick="@(() => CopyAsync(link))">Kopieren</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => ShareWhatsAppAsync(link))">WhatsApp</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@(() => RevokeAsync(invite.Id))">Widerrufen</FluentButton>
+                    </FluentStack>
+                </FluentStack>
+            </FluentCard>
+        }
+    </FluentStack>
+}
+
+<h4 style="margin-top: 24px;">Meine Freunde</h4>
+
+@if (friends.Count == 0)
+{
+    <FluentText>Noch keine Freunde. Erstelle einen Einladungslink und teile ihn.</FluentText>
+}
+else
+{
+    <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+        @foreach (var friend in friends)
+        {
+            <FluentCard>
+                <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0px">
+                        <FluentText Weight="TextWeight.Semibold">@(string.IsNullOrEmpty(friend.FriendUser.DisplayName) ? friend.FriendUser.UserName : friend.FriendUser.DisplayName)</FluentText>
+                        <FluentText Size="TextSize.Size200">@friend.FriendUser.UserName</FluentText>
+                    </FluentStack>
+                    <FluentSpacer />
+                    <label>
+                        Alle meine Events teilen:
+                        <select value="@((int)friend.ShareAllAccessLevel)" @onchange="@(e => SetShareAllAsync(friend, e.Value?.ToString()))">
+                            <option value="@((int)EventAccessLevel.None)">Nicht teilen</option>
+                            <option value="@((int)EventAccessLevel.Read)">Viewer</option>
+                            <option value="@((int)EventAccessLevel.Write)">Editor</option>
+                            <option value="@((int)EventAccessLevel.Admin)">Admin</option>
+                        </select>
+                    </label>
+                    <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@(() => RemoveAsync(friend))">Entfernen</FluentButton>
+                </FluentStack>
+            </FluentCard>
+        }
+    </FluentStack>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private string userId = string.Empty;
+    private List<Invite> invites = [];
+    private List<Friend> friends = [];
+    private string? message;
+    private bool isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateTask;
+        userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        invites = await FriendService.GetActiveInvitesAsync(userId);
+        friends = await FriendService.GetFriendsAsync(userId);
+    }
+
+    private string GetLink(Invite invite) => NavigationManager.ToAbsoluteUri($"invite/{invite.Token}").ToString();
+
+    private async Task CreateInviteAsync()
+    {
+        isBusy = true;
+        try
+        {
+            await FriendService.CreateInviteAsync(userId);
+            await LoadAsync();
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task RevokeAsync(Guid inviteId)
+    {
+        await FriendService.RevokeInviteAsync(userId, inviteId);
+        await LoadAsync();
+    }
+
+    private async Task CopyAsync(string link)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", link);
+            message = "Link kopiert.";
+        }
+        catch (JSException)
+        {
+            message = "Kopieren nicht möglich. Bitte markiere den Link und kopiere ihn manuell.";
+        }
+    }
+
+    private async Task ShareWhatsAppAsync(string link)
+    {
+        var text = Uri.EscapeDataString($"Komm zu GroupTrack und werde mein Freund: {link}");
+        await JS.InvokeVoidAsync("open", $"https://wa.me/?text={text}", "_blank", "noopener");
+    }
+
+    private async Task SetShareAllAsync(Friend friend, string? value)
+    {
+        if (Enum.TryParse<EventAccessLevel>(value, out var level) && Enum.IsDefined(level))
+        {
+            await FriendService.SetShareAllAsync(userId, friend.FriendId, level);
+            friend.ShareAllAccessLevel = level;
+        }
+    }
+
+    private async Task RemoveAsync(Friend friend)
+    {
+        try
+        {
+            await FriendService.RemoveFriendAsync(userId, friend.FriendId);
+            message = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            message = ex.Message;
+        }
+        await LoadAsync();
+    }
+}

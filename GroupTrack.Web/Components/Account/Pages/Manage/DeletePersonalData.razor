@@ -2,9 +2,13 @@
 
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Identity
+@using GroupTrack.Web.API.Services
 @using GroupTrack.Web.Data
+@using Microsoft.EntityFrameworkCore
 
 @inject UserManager<ApplicationUser> UserManager
+@inject ApplicationDbContext DbContext
+@inject AccessTransaction AccessTransaction
 @inject SignInManager<ApplicationUser> SignInManager
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<DeletePersonalData> Logger
@@ -72,10 +76,25 @@
             return;
         }
 
-        var result = await UserManager.DeleteAsync(user);
-        if (!result.Succeeded)
+        try
         {
-            throw new InvalidOperationException("Unexpected error occurred deleting user.");
+            await AccessTransaction.RunWithExistingContextAsync(DbContext, async () =>
+            {
+                await FriendService.PrepareAccountDeletionAsync(DbContext, user.Id);
+
+                var result = await UserManager.DeleteAsync(user);
+                if (!result.Succeeded)
+                {
+                    throw new InvalidOperationException("Unexpected error occurred deleting user.");
+                }
+
+                return true;
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            message = ex.Message;
+            return;
         }
 
         await SignInManager.SignOutAsync();
