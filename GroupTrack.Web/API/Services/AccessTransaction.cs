@@ -37,7 +37,7 @@ public class AccessTransaction(IDbContextFactory<ApplicationDbContext> factory)
         await dbContext.Database.ExecuteSqlRawAsync("""
             DECLARE @result int;
             EXEC @result = sp_getapplock @Resource = 'GroupTrack.Access', @LockMode = 'Exclusive',
-                @LockOwner = 'Transaction', @LockTimeout = 30000;
+                @LockOwner = 'Transaction', @LockTimeout = 10000;
             IF @result < 0 THROW 51000, 'Unable to acquire access lock.', 1;
             """);
         var result = await action();
