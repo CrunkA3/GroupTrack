@@ -21,4 +21,6 @@ public class EventParticipant
     public required string UserId { get; set; }
 
     public ApplicationUser User { get; set; } = null!;
+
+
 }

@@ -16,6 +16,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<EventAcl> EventAcls => Set<EventAcl>();
     public DbSet<EventParticipant> EventParticipants => Set<EventParticipant>();
 
+    public DbSet<Invite> Invites => Set<Invite>();
+    public DbSet<Friend> Friends => Set<Friend>();
+
 
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -65,6 +68,30 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 .HasForeignKey(e => e.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+
+
+
+        builder.Entity<Invite>(entity =>
+        {
+            entity.HasOne(e => e.Creator)
+                .WithMany()
+                .HasForeignKey(e => e.CreatorId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<Friend>(entity =>
+        {
+            entity.HasOne(e => e.Owner)
+                .WithMany()
+                .HasForeignKey(e => e.OwnerId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.FriendUser)
+                .WithMany()
+                .HasForeignKey(e => e.FriendId)
+                .OnDelete(DeleteBehavior.NoAction);
+        });
+
 
 
         builder.Entity<EventAcl>(entity =>

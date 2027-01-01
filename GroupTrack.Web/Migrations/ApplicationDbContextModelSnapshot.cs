@@ -17,7 +17,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228165331_datetime-timezoneinfo";
+    public override string LastMigrationId => "20270101164143_friends";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -287,6 +287,76 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("EventRoutePoints");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.Friend", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("FriendId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<string>("OwnerId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<int>("ShareAllAccessLevel")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("FriendId");
+
+                b.HasIndex("OwnerId", "FriendId")
+                    .IsUnique();
+
+                b.ToTable("Friends");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.Invite", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("CreatorId")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("RevokedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Token")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<DateTimeOffset?>("UsedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("UsedByUserId")
+                    .HasColumnType("nvarchar(max)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatorId");
+
+                b.HasIndex("Token")
+                    .IsUnique();
+
+                b.ToTable("Invites");
             });
 
         modelBuilder.Entity("GroupTrack.Web.Data.PositionData", b =>
@@ -573,6 +643,36 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("EventRoute");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.Friend", b =>
+            {
+                b.HasOne("GroupTrack.Web.Data.ApplicationUser", "FriendUser")
+                    .WithMany()
+                    .HasForeignKey("FriendId")
+                    .OnDelete(DeleteBehavior.NoAction)
+                    .IsRequired();
+
+                b.HasOne("GroupTrack.Web.Data.ApplicationUser", "Owner")
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("FriendUser");
+
+                b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("GroupTrack.Web.Data.Invite", b =>
+            {
+                b.HasOne("GroupTrack.Web.Data.ApplicationUser", "Creator")
+                    .WithMany()
+                    .HasForeignKey("CreatorId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Creator");
             });
 
         modelBuilder.Entity("GroupTrack.Web.Data.PositionData", b =>
