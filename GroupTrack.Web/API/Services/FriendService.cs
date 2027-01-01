@@ -84,20 +84,42 @@ public class FriendService(ApplicationDbContext dbContext, AccessTransaction tra
             return new(AcceptInviteResult.AlreadyFriends, invite.Creator);
         }
 
-        // Atomically claim the invite so it can only be used once
-        var claimed = await _dbContext.Invites
-            .Where(i => i.Id == invite.Id && i.UsedAt == null && i.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(i => i.UsedAt, DateTimeOffset.UtcNow)
-                .SetProperty(i => i.UsedByUserId, userId));
-        if (claimed == 0)
+        var friendships = new[]
         {
-            return new(AcceptInviteResult.NotFound, null);
-        }
+            new Friend { OwnerId = invite.CreatorId, FriendId = userId },
+            new Friend { OwnerId = userId, FriendId = invite.CreatorId }
+        };
+        try
+        {
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync();
 
-        _dbContext.Friends.Add(new Friend { OwnerId = invite.CreatorId, FriendId = userId });
-        _dbContext.Friends.Add(new Friend { OwnerId = userId, FriendId = invite.CreatorId });
-        await _dbContext.SaveChangesAsync();
+            // Atomically claim the invite so it can only be used once
+            var claimed = await _dbContext.Invites
+                .Where(i => i.Id == invite.Id && i.UsedAt == null && i.RevokedAt == null && i.ExpiresAt > DateTimeOffset.UtcNow)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(i => i.UsedAt, DateTimeOffset.UtcNow)
+                    .SetProperty(i => i.UsedByUserId, userId));
+            if (claimed == 0)
+            {
+                return new(AcceptInviteResult.NotFound, null);
+            }
+
+            _dbContext.Friends.AddRange(friendships);
+            await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (DbUpdateException)
+        {
+            foreach (var friendship in friendships)
+            {
+                _dbContext.Entry(friendship).State = EntityState.Detached;
+            }
+            if (await AreFriendsAsync(userId, invite.CreatorId))
+            {
+                return new(AcceptInviteResult.AlreadyFriends, invite.Creator);
+            }
+            throw;
+        }
 
         return new(AcceptInviteResult.Accepted, invite.Creator);
     }
