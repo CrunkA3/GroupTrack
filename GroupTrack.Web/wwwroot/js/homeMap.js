@@ -27,6 +27,9 @@ export function initializeMap(containerId, eventId = null) {
         athleteMarkers: new Map(),
         athleteColorMap: new Map(),
         fitOnNextUpdate: true,
+        // null until the selected event's first response has arrived
+        routeFeatures: null,
+        athleteBounds: null,
         updateSequence: 0
     };
 
@@ -190,6 +193,17 @@ export function initializeMap(containerId, eventId = null) {
         state.athleteColorMap.clear();
     }
 
+    // Fits once both requests have settled, so the response order does not matter.
+    function fitInitialBounds() {
+        const { routeFeatures, athleteBounds } = state;
+        if (!state.fitOnNextUpdate || !routeFeatures || !athleteBounds) return;
+        const { features, latestPositions } = athleteBounds;
+        const combined = [...routeFeatures, ...features];
+        if (!combined.length && !latestPositions.size) return;
+        fitGpxBounds(map, { features: combined }, latestPositions);
+        state.fitOnNextUpdate = false;
+    }
+
     async function updateAthletePositions() {
         if (state.disposed || !map.getSource('athlete-routes')) return;
         if (!state.selectedEventId) {
@@ -218,15 +232,13 @@ export function initializeMap(containerId, eventId = null) {
             const geoJson = createAthleteGeoJson(tracks);
             map.getSource('athlete-routes')?.setData(geoJson);
             const latestPositions = updateAthleteMarkers(tracks);
-            if (state.fitOnNextUpdate) {
-                fitGpxBounds(map, geoJson, latestPositions);
-                if (geoJson.features.length || latestPositions.size) {
-                    state.fitOnNextUpdate = false;
-                }
-            }
+            state.athleteBounds = { features: geoJson.features, latestPositions };
+            fitInitialBounds();
         } catch (error) {
             if (error.name !== 'AbortError' && !state.disposed) {
                 console.error('Failed to update athlete positions:', error);
+                state.athleteBounds ??= { features: [], latestPositions: new Map() };
+                fitInitialBounds();
             }
         } finally {
             if (state.requestController === controller) state.requestController = null;
@@ -261,12 +273,14 @@ export function initializeMap(containerId, eventId = null) {
                     properties: { name: r.name },
                     geometry: { type: 'LineString', coordinates: r.points }
                 }));
-            const geoJson = { type: 'FeatureCollection', features };
-            map.getSource('event-routes')?.setData(geoJson);
-            if (features.length) fitGpxBounds(map, geoJson);
+            map.getSource('event-routes')?.setData({ type: 'FeatureCollection', features });
+            state.routeFeatures = features;
+            fitInitialBounds();
         } catch (error) {
             if (error.name !== 'AbortError' && !state.disposed) {
                 console.error('Failed to load event routes:', error);
+                state.routeFeatures = [];
+                fitInitialBounds();
             }
         } finally {
             if (state.routesController === controller) state.routesController = null;
@@ -279,6 +293,8 @@ export function initializeMap(containerId, eventId = null) {
         if (newId === state.selectedEventId) return;
         state.selectedEventId = newId;
         state.fitOnNextUpdate = true;
+        state.routeFeatures = null;
+        state.athleteBounds = null;
         state.updateSequence++;
         state.requestController?.abort();
         void loadEventRoutes();
