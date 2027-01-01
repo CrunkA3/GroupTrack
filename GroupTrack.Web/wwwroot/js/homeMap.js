@@ -23,6 +23,7 @@ export function initializeMap(containerId, eventId = null) {
         timerId: null,
         requestController: null,
         eventsController: null,
+        routesController: null,
         athleteMarkers: new Map(),
         athleteColorMap: new Map(),
         fitOnNextUpdate: true,
@@ -232,6 +233,46 @@ export function initializeMap(containerId, eventId = null) {
         }
     }
 
+    function clearEventRoutes() {
+        state.routesController?.abort();
+        map.getSource('event-routes')?.setData({ type: 'FeatureCollection', features: [] });
+    }
+
+    async function loadEventRoutes() {
+        clearEventRoutes();
+        const eventId = state.selectedEventId;
+        if (!eventId || !map.getSource('event-routes')) return;
+        const controller = new AbortController();
+        state.routesController = controller;
+        try {
+            const response = await fetch(`${EVENTS_API}/${encodeURIComponent(eventId)}/routes`, {
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: controller.signal
+            });
+            if (!response.ok) throw new Error(`Routes API returned ${response.status}`);
+            const routes = await response.json();
+            if (!Array.isArray(routes)) throw new Error('Invalid routes response');
+            if (state.disposed || eventId !== state.selectedEventId) return;
+            const features = routes
+                .filter(r => Array.isArray(r.points) && r.points.length > 1)
+                .map(r => ({
+                    type: 'Feature',
+                    properties: { name: r.name },
+                    geometry: { type: 'LineString', coordinates: r.points }
+                }));
+            const geoJson = { type: 'FeatureCollection', features };
+            map.getSource('event-routes')?.setData(geoJson);
+            if (features.length) fitGpxBounds(map, geoJson);
+        } catch (error) {
+            if (error.name !== 'AbortError' && !state.disposed) {
+                console.error('Failed to load event routes:', error);
+            }
+        } finally {
+            if (state.routesController === controller) state.routesController = null;
+        }
+    }
+
     function selectEvent(id) {
         if (state.disposed) return;
         const newId = id == null ? '' : String(id);
@@ -240,6 +281,7 @@ export function initializeMap(containerId, eventId = null) {
         state.fitOnNextUpdate = true;
         state.updateSequence++;
         state.requestController?.abort();
+        void loadEventRoutes();
         if (map.getSource('athlete-routes')) {
             clearAthletes();
             void updateAthletePositions();
@@ -316,6 +358,23 @@ export function initializeMap(containerId, eventId = null) {
 
     map.on('load', () => {
         if (state.disposed) return;
+        map.addSource('event-routes', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] }
+        });
+        map.addLayer({
+            id: 'event-routes-layer',
+            type: 'line',
+            source: 'event-routes',
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+                'line-color': '#6E6E73',
+                'line-width': 4,
+                'line-opacity': 0.7,
+                'line-dasharray': [2, 1]
+            }
+        });
+        void loadEventRoutes();
         map.addSource('athlete-routes', {
             type: 'geojson',
             data: { type: 'FeatureCollection', features: [] }
@@ -373,6 +432,7 @@ export function removeMap(containerId) {
     if (state.timerId !== null) clearInterval(state.timerId);
     state.requestController?.abort();
     state.eventsController?.abort();
+    state.routesController?.abort();
     for (const marker of state.athleteMarkers.values()) marker.remove();
     state.athleteMarkers.clear();
     state.map.remove();
