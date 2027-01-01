@@ -1,30 +1,48 @@
+@using System.Data.Common
 @using System.Security.Claims
 @using GroupTrack.Web.API.Services
 @using GroupTrack.Web.Data
+@using Microsoft.EntityFrameworkCore
 
 @inject EventAccessService AccessService
 @inject FriendService FriendService
+@inject IDialogService DialogService
 
 <FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
     <FluentText Weight="TextWeight.Semibold">Teilnehmer</FluentText>
 
-    @if (_participants.Count == 0)
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error">@_error</FluentMessageBar>
+    }
+
+    @if (!_accessRevoked && !_unavailable && _participants.Count == 0)
     {
         <FluentText Size="TextSize.Size200">Keine Teilnehmer.</FluentText>
     }
 
-    @foreach (var p in _participants)
+    @if (!_accessRevoked && !_unavailable)
     {
-        <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
-            <FluentText>@Name(p.User)</FluentText>
-            @if (CanEdit)
-            {
-                <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Dismiss())" OnClick="@(() => RemoveAsync(p.UserId))" />
-            }
-        </FluentStack>
+        @foreach (var p in _participants)
+        {
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+                <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                    <FluentText>@Name(p.User)</FluentText>
+                    @if (CanEdit)
+                    {
+                        <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Dismiss())" OnClick="@(() => RemoveAsync(p.UserId))" />
+                    }
+                </FluentStack>
+                @if (CanEdit && p.GrantedByUserId is null)
+                {
+                    <FluentText Size="TextSize.Size200">Diese ältere Teilnahme hat einen unbekannten Ursprung.</FluentText>
+                    <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => ResolveLegacyAsync(p.UserId, Name(p.User)))">Unabhängig von Freundschaften behalten</FluentButton>
+                }
+            </FluentStack>
+        }
     }
 
-    @if (CanEdit && _candidates.Count > 0)
+    @if (!_accessRevoked && !_unavailable && CanEdit && _candidates.Count > 0)
     {
         <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
             <select @bind="_selected">
@@ -51,6 +69,9 @@
 
     private string _userId = string.Empty;
     private string? _selected;
+    private string? _error;
+    private bool _accessRevoked;
+    private bool _unavailable;
     private List<EventParticipant> _participants = [];
     private List<(string Id, string Name)> _candidates = [];
 
@@ -58,22 +79,26 @@
     {
         var state = await AuthenticationStateTask;
         _userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
-        await LoadAsync();
+        await LoadSafelyAsync();
     }
 
     private async Task LoadAsync()
     {
-        _participants = await AccessService.GetParticipantsAsync(_userId, RouteId);
+        var participants = await AccessService.GetParticipantsAsync(_userId, RouteId);
+        var candidates = new List<(string Id, string Name)>();
 
         if (CanEdit)
         {
-            var taken = _participants.Select(p => p.UserId).ToHashSet();
+            var taken = participants.Select(p => p.UserId).ToHashSet();
             var friends = await FriendService.GetFriendsAsync(_userId);
-            _candidates = friends
+            candidates = friends
                 .Where(f => !taken.Contains(f.FriendId))
                 .Select(f => (f.FriendId, Name(f.FriendUser)))
                 .ToList();
         }
+        _participants = participants;
+        _candidates = candidates;
+        _unavailable = false;
         _selected = null;
     }
 
@@ -83,14 +108,81 @@
         {
             return;
         }
-        await AccessService.AddParticipantAsync(_userId, RouteId, _selected);
-        await LoadAsync();
+        var selected = _selected;
+        await RunAsync(() => AccessService.AddParticipantAsync(_userId, RouteId, selected));
     }
 
     private async Task RemoveAsync(string participantUserId)
     {
-        await AccessService.RemoveParticipantAsync(_userId, RouteId, participantUserId);
-        await LoadAsync();
+        await RunAsync(() => AccessService.RemoveParticipantAsync(_userId, RouteId, participantUserId));
+    }
+
+    private async Task ResolveLegacyAsync(string participantUserId, string participantName)
+    {
+        var result = await DialogService.ShowConfirmationAsync(
+            "Ältere Teilnahme behalten",
+            $"Die ältere Teilnahme von {participantName} bleibt unabhängig von Freundschaften bestehen, auch wenn eine Freundschaft beendet wird. Fortfahren?",
+            "Behalten", "Abbrechen");
+        if (!result.Cancelled)
+        {
+            await RunAsync(() => AccessService.ResolveLegacyParticipantAsync(_userId, RouteId, participantUserId));
+        }
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (_accessRevoked || _unavailable)
+        {
+            return;
+        }
+        _error = null;
+        try
+        {
+            await action();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception ex) when (ex is DbUpdateException or DbException)
+        {
+            _error = "Die Änderung konnte nicht gespeichert werden. Bitte versuche es erneut.";
+        }
+        await LoadSafelyAsync();
+    }
+
+    private async Task LoadSafelyAsync()
+    {
+        try
+        {
+            await LoadAsync();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            _participants.Clear();
+            _candidates.Clear();
+            _selected = null;
+            _unavailable = true;
+            _error = ex.Message;
+        }
+    }
+
+    private void AccessRevoked()
+    {
+        _accessRevoked = true;
+        _participants.Clear();
+        _candidates.Clear();
+        _selected = null;
+        _error = "Deine Berechtigung hat sich geändert. Schließe den Dialog und öffne ihn erneut.";
     }
 
     private static string Name(ApplicationUser user)

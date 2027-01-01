@@ -1,9 +1,12 @@
+@using System.Data.Common
 @using System.Security.Claims
 @using GroupTrack.Web.API.Services
 @using GroupTrack.Web.Data
+@using Microsoft.EntityFrameworkCore
 
 @inject EventAccessService AccessService
 @inject FriendService FriendService
+@inject IDialogService DialogService
 
 <FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
     <FluentText Weight="TextWeight.Semibold">Freigaben</FluentText>
@@ -13,47 +16,57 @@
         <FluentMessageBar Intent="MessageBarIntent.Error">@_error</FluentMessageBar>
     }
 
-    @foreach (var acl in _acls)
+    @if (!_accessRevoked)
     {
-        <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
-            <FluentText>@Name(acl.User)</FluentText>
-            @if (acl.UserId == _userId)
-            {
-                <FluentText Size="TextSize.Size200">(du, @LevelName(acl.AccessLevel))</FluentText>
-            }
-            else
-            {
-                <select value="@((int)acl.AccessLevel)" @onchange="@(e => SetAsync(acl.UserId, e.Value?.ToString()))">
+        @foreach (var acl in _acls)
+        {
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+                <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                    <FluentText>@Name(acl.User)</FluentText>
+                    @if (acl.UserId == _userId)
+                    {
+                        <FluentText Size="TextSize.Size200">(du, @LevelName(acl.AccessLevel))</FluentText>
+                    }
+                    else
+                    {
+                        <select value="@((int)acl.AccessLevel)" @onchange="@(e => SetAsync(acl.UserId, e.Value?.ToString()))">
+                            <option value="@((int)EventAccessLevel.Read)">Viewer</option>
+                            <option value="@((int)EventAccessLevel.Write)">Editor</option>
+                            <option value="@((int)EventAccessLevel.Admin)">Admin</option>
+                        </select>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Dismiss())" OnClick="@(() => RemoveAsync(acl.UserId))" />
+                    }
+                </FluentStack>
+                @if (acl.GrantedByUserId is null)
+                {
+                    <FluentText Size="TextSize.Size200">Diese ältere Freigabe hat einen unbekannten Ursprung.</FluentText>
+                    <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => ResolveLegacyAsync(acl.UserId, Name(acl.User)))">Unabhängig von Freundschaften behalten</FluentButton>
+                }
+            </FluentStack>
+        }
+
+        @if (_candidates.Count > 0)
+        {
+            <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                <select @bind="_selected">
+                    <option value="">Freund auswählen…</option>
+                    @foreach (var (id, name) in _candidates)
+                    {
+                        <option value="@id">@name</option>
+                    }
+                </select>
+                <select @bind="_newLevel">
                     <option value="@((int)EventAccessLevel.Read)">Viewer</option>
                     <option value="@((int)EventAccessLevel.Write)">Editor</option>
                     <option value="@((int)EventAccessLevel.Admin)">Admin</option>
                 </select>
-                <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Dismiss())" OnClick="@(() => RemoveAsync(acl.UserId))" />
-            }
-        </FluentStack>
-    }
-
-    @if (_candidates.Count > 0)
-    {
-        <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
-            <select @bind="_selected">
-                <option value="">Freund auswählen…</option>
-                @foreach (var (id, name) in _candidates)
-                {
-                    <option value="@id">@name</option>
-                }
-            </select>
-            <select @bind="_newLevel">
-                <option value="@((int)EventAccessLevel.Read)">Viewer</option>
-                <option value="@((int)EventAccessLevel.Write)">Editor</option>
-                <option value="@((int)EventAccessLevel.Admin)">Admin</option>
-            </select>
-            <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@string.IsNullOrEmpty(_selected)" OnClick="AddAsync">Teilen</FluentButton>
-        </FluentStack>
-    }
-    else if (_acls.Count <= 1)
-    {
-        <FluentText Size="TextSize.Size200">Lade zuerst Freunde über „Freunde“ ein, um Events zu teilen.</FluentText>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@string.IsNullOrEmpty(_selected)" OnClick="AddAsync">Teilen</FluentButton>
+            </FluentStack>
+        }
+        else if (_acls.Count <= 1)
+        {
+            <FluentText Size="TextSize.Size200">Lade zuerst Freunde über „Freunde“ ein, um Events zu teilen.</FluentText>
+        }
     }
 </FluentStack>
 
@@ -68,6 +81,7 @@
     private string? _selected;
     private int _newLevel = (int)EventAccessLevel.Read;
     private string? _error;
+    private bool _accessRevoked;
     private List<EventAcl> _acls = [];
     private List<(string Id, string Name)> _candidates = [];
 
@@ -75,7 +89,7 @@
     {
         var state = await AuthenticationStateTask;
         _userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
-        await LoadAsync();
+        await LoadSafelyAsync();
     }
 
     private async Task LoadAsync()
@@ -103,18 +117,68 @@
 
     private Task RemoveAsync(string targetUserId) => RunAsync(() => AccessService.RemoveAccessAsync(_userId, EventId, targetUserId));
 
+    private async Task ResolveLegacyAsync(string targetUserId, string targetName)
+    {
+        var result = await DialogService.ShowConfirmationAsync(
+            "Ältere Freigabe behalten",
+            $"Die ältere Freigabe für {targetName} bleibt unabhängig von Freundschaften bestehen, auch wenn eine Freundschaft beendet wird. Fortfahren?",
+            "Behalten", "Abbrechen");
+        if (!result.Cancelled)
+        {
+            await RunAsync(() => AccessService.ResolveLegacyGrantAsync(_userId, EventId, targetUserId));
+        }
+    }
+
     private async Task RunAsync(Func<Task> action)
     {
+        if (_accessRevoked)
+        {
+            return;
+        }
         _error = null;
         try
         {
             await action();
         }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+            return;
+        }
         catch (InvalidOperationException ex)
         {
             _error = ex.Message;
         }
-        await LoadAsync();
+        catch (Exception ex) when (ex is DbUpdateException or DbException)
+        {
+            _error = "Die Änderung konnte nicht gespeichert werden. Bitte versuche es erneut.";
+        }
+        await LoadSafelyAsync();
+    }
+
+    private async Task LoadSafelyAsync()
+    {
+        try
+        {
+            await LoadAsync();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            _error = "Die Freigaben konnten nicht geladen werden.";
+        }
+    }
+
+    private void AccessRevoked()
+    {
+        _accessRevoked = true;
+        _acls.Clear();
+        _candidates.Clear();
+        _selected = null;
+        _error = "Deine Berechtigung hat sich geändert. Schließe den Dialog und öffne ihn erneut.";
     }
 
     private static string LevelName(EventAccessLevel level) => level switch

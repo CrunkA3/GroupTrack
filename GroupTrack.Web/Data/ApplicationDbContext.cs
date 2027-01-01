@@ -94,6 +94,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         builder.Entity<EventAcl>(entity =>
         {
+            entity.Property(e => e.GrantedByUserId).HasMaxLength(450);
+            entity.HasIndex(e => new { e.EventId, e.UserId, e.GrantedByUserId })
+                .IsUnique().HasFilter("[GrantedByUserId] IS NOT NULL");
+            entity.HasIndex(e => new { e.EventId, e.UserId })
+                .IsUnique().HasFilter("[GrantedByUserId] IS NULL");
             entity.HasOne(e => e.Event)
                 .WithMany()
                 .HasForeignKey(e => e.EventId)
@@ -107,6 +112,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
         builder.Entity<EventParticipant>(entity =>
         {
+            entity.Property(e => e.GrantedByUserId).HasMaxLength(450);
+            entity.HasIndex(e => new { e.EventRouteId, e.UserId, e.GrantedByUserId })
+                .IsUnique().HasFilter("[GrantedByUserId] IS NOT NULL");
+            entity.HasIndex(e => new { e.EventRouteId, e.UserId })
+                .IsUnique().HasFilter("[GrantedByUserId] IS NULL");
             entity.HasOne(e => e.EventRoute)
                 .WithMany(e => e.Participants)
                 .HasForeignKey(e => e.EventRouteId)

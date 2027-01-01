@@ -9,7 +9,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.EntityFrameworkCore
 
-@inject ApplicationDbContext DbContext
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
 @inject EventAccessService AccessService
 @inject IDialogService DialogService
 @inject AuthenticationStateProvider AuthStateProvider
@@ -111,17 +111,17 @@
             StartDateTimeZoneId = TimeZoneInfo.Local.Id,
             EndDateTimeZoneId = TimeZoneInfo.Local.Id
         };
-        DbContext.Events.Add(newEvent);
-
         var newEventAcl = new EventAcl
         {
             EventId = newEvent.Id,
             UserId = userId,
+            GrantedByUserId = userId,
             AccessLevel = EventAccessLevel.Admin
         };
-        DbContext.EventAcls.Add(newEventAcl);
-
-        await DbContext.SaveChangesAsync();
+        await using var db = await DbContextFactory.CreateDbContextAsync();
+        db.Events.Add(newEvent);
+        db.EventAcls.Add(newEventAcl);
+        await db.SaveChangesAsync();
         await LoadEventsAsync();
         await EditEvent(newEvent);
     }

@@ -13,7 +13,6 @@ public enum EventAccessLevel
 }
 
 
-[Index(nameof(EventId), nameof(UserId), IsUnique = true)]
 public class EventAcl
 {
     [Key]
@@ -29,6 +28,9 @@ public class EventAcl
     public required string UserId { get; set; }
 
     public ApplicationUser User { get; set; } = null!;
+
+    // Null means the grant predates provenance tracking; its origin is unknown.
+    public string? GrantedByUserId { get; set; }
 
     [Required]
     public required EventAccessLevel AccessLevel { get; set; }

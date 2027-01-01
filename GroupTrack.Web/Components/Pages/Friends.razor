@@ -156,8 +156,15 @@ else
 
     private async Task RemoveAsync(Friend friend)
     {
-        await FriendService.RemoveFriendAsync(userId, friend.FriendId);
-        message = null;
+        try
+        {
+            await FriendService.RemoveFriendAsync(userId, friend.FriendId);
+            message = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            message = ex.Message;
+        }
         await LoadAsync();
     }
 }

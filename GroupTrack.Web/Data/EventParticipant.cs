@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 
 namespace GroupTrack.Web.Data;
 
-[Index(nameof(EventRouteId), nameof(UserId), IsUnique = true)]
 public class EventParticipant
 {
     [Key]
@@ -21,4 +20,7 @@ public class EventParticipant
     public required string UserId { get; set; }
 
     public ApplicationUser User { get; set; } = null!;
+
+    // Null represents a legacy participation with unknown origin.
+    public string? GrantedByUserId { get; set; }
 }

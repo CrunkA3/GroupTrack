@@ -185,6 +185,10 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("EventId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<string>("GrantedByUserId")
+                    .HasMaxLength(450)
+                    .HasColumnType("nvarchar(450)");
+
                 b.Property<string>("UserId")
                     .IsRequired()
                     .HasColumnType("nvarchar(450)");
@@ -194,7 +198,12 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.HasIndex("EventId", "UserId")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("[GrantedByUserId] IS NULL");
+
+                b.HasIndex("EventId", "UserId", "GrantedByUserId")
+                    .IsUnique()
+                    .HasFilter("[GrantedByUserId] IS NOT NULL");
 
                 b.ToTable("EventAcls");
             });
@@ -208,6 +217,10 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("EventRouteId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<string>("GrantedByUserId")
+                    .HasMaxLength(450)
+                    .HasColumnType("nvarchar(450)");
+
                 b.Property<string>("UserId")
                     .IsRequired()
                     .HasColumnType("nvarchar(450)");
@@ -217,7 +230,12 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.HasIndex("EventRouteId", "UserId")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasFilter("[GrantedByUserId] IS NULL");
+
+                b.HasIndex("EventRouteId", "UserId", "GrantedByUserId")
+                    .IsUnique()
+                    .HasFilter("[GrantedByUserId] IS NOT NULL");
 
                 b.ToTable("EventParticipants");
             });
