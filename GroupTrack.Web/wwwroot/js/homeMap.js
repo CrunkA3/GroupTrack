@@ -210,8 +210,7 @@ export function initializeMap(containerId, eventId = null) {
             clearAthletes();
             return;
         }
-        // Abort previous request so a slow response cannot overwrite a newer event.
-        state.requestController?.abort();
+        if (state.requestController && !state.requestController.signal.aborted) return;
         const controller = new AbortController();
         state.requestController = controller;
         const sequence = ++state.updateSequence;
@@ -235,7 +234,8 @@ export function initializeMap(containerId, eventId = null) {
             state.athleteBounds = { features: geoJson.features, latestPositions };
             fitInitialBounds();
         } catch (error) {
-            if (error.name !== 'AbortError' && !state.disposed) {
+            if (error.name !== 'AbortError' && !state.disposed &&
+                sequence === state.updateSequence && requestedEventId === state.selectedEventId) {
                 console.error('Failed to update athlete positions:', error);
                 state.athleteBounds ??= { features: [], latestPositions: new Map() };
                 fitInitialBounds();
@@ -265,7 +265,8 @@ export function initializeMap(containerId, eventId = null) {
             if (!response.ok) throw new Error(`Routes API returned ${response.status}`);
             const routes = await response.json();
             if (!Array.isArray(routes)) throw new Error('Invalid routes response');
-            if (state.disposed || eventId !== state.selectedEventId) return;
+            if (state.disposed || state.routesController !== controller ||
+                eventId !== state.selectedEventId) return;
             const features = routes
                 .filter(r => Array.isArray(r.points) && r.points.length > 1)
                 .map(r => ({
@@ -277,7 +278,8 @@ export function initializeMap(containerId, eventId = null) {
             state.routeFeatures = features;
             fitInitialBounds();
         } catch (error) {
-            if (error.name !== 'AbortError' && !state.disposed) {
+            if (error.name !== 'AbortError' && !state.disposed &&
+                state.routesController === controller && eventId === state.selectedEventId) {
                 console.error('Failed to load event routes:', error);
                 state.routeFeatures = [];
                 fitInitialBounds();
