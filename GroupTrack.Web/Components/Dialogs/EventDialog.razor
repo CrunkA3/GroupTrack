@@ -7,13 +7,34 @@
 @using GroupTrack.Web.Helper
 @using GroupTrack.Web.Validation
 
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
+
 @inject ApplicationDbContext DbContext
+@inject EventAccessService AccessService
+@inject AuthenticationStateProvider AuthStateProvider
 @inject IDialogService DialogService
 
 <FluentDialogBody>
     @if (_input is null)
     {
         <FluentSpinner Size="SpinnerSize.Large" />
+    }
+    else if (_access < EventAccessLevel.Write)
+    {
+        <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+            <FluentText Weight="TextWeight.Semibold">@_input.Name</FluentText>
+            <FluentText>@_input.StartDate?.DateTime.ToString("f") – @_input.EndDate?.DateTime.ToString("f")</FluentText>
+            @foreach (var route in _input.Routes)
+            {
+                <FluentCard>
+                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
+                        <FluentText Weight="TextWeight.Semibold">@route.Name</FluentText>
+                        <ParticipantsEditor RouteId="@route.Id" CanEdit="false" />
+                    </FluentStack>
+                </FluentCard>
+            }
+        </FluentStack>
     }
     else
     {
@@ -33,6 +54,11 @@
                 <EventRouteItem Route="@route" OnRouteDeleteClicked="OnRouteDeleteClicked" />
             }
             <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
+
+            @if (_access >= EventAccessLevel.Admin)
+            {
+                <EventSharing EventId="@_input.Id" />
+            }
         </FluentStack>
     }
 </FluentDialogBody>
@@ -43,6 +69,9 @@
 
     private EventInput? _input;
 
+    private EventAccessLevel _access;
+    private string _userId = string.Empty;
+
 
     private FluentValidationResult nameValidationResult = new();
 
@@ -52,10 +81,19 @@
     {
         await Task.Yield();
 
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+
         var e = await DbContext.Events.FindAsync(EventId);
         if (e is null)
         {
             throw new InvalidOperationException($"Event with ID {EventId} not found.");
+        }
+
+        _access = await AccessService.GetAccessAsync(_userId, e.Id);
+        if (_access < EventAccessLevel.Read)
+        {
+            throw new UnauthorizedAccessException();
         }
 
 
@@ -224,7 +262,7 @@
         }
         else
         {
-            if (_input is null)
+            if (_input is null || _access < EventAccessLevel.Admin)
             {
                 return;
             }

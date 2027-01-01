@@ -91,6 +91,8 @@
 
             }
 
+            <ParticipantsEditor RouteId="@Route.Id" CanEdit="true" />
+
             <FluentButton BackgroundColor="var(--error)" IconStart="@(new Icons.Regular.Size20.Delete())" OnClick="@(() => OnDeleteClicked(Route!.Id))">
                 Delete
             </FluentButton>

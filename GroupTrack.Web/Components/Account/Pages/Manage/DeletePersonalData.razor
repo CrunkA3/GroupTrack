@@ -3,8 +3,10 @@
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Identity
 @using GroupTrack.Web.Data
+@using Microsoft.EntityFrameworkCore
 
 @inject UserManager<ApplicationUser> UserManager
+@inject ApplicationDbContext DbContext
 @inject SignInManager<ApplicationUser> SignInManager
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<DeletePersonalData> Logger
@@ -71,6 +73,9 @@
             message = "Error: Incorrect password.";
             return;
         }
+
+        // Friend.FriendId has no cascade (SQL Server multiple cascade paths)
+        await DbContext.Friends.Where(f => f.FriendId == user.Id).ExecuteDeleteAsync();
 
         var result = await UserManager.DeleteAsync(user);
         if (!result.Succeeded)
