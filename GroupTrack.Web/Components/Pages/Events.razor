@@ -7,8 +7,9 @@
 @using GroupTrack.Web.Components.Dialogs
 @using GroupTrack.Web.Data
 @using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
 
-@inject ApplicationDbContext DbContext
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject IDialogService DialogService
 @inject AuthenticationStateProvider AuthStateProvider
 @inject EventService EventService
@@ -116,7 +117,8 @@
             StartDateTimeZoneId = TimeZoneInfo.Local.Id,
             EndDateTimeZoneId = TimeZoneInfo.Local.Id
         };
-        DbContext.Events.Add(newEvent);
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+        dbContext.Events.Add(newEvent);
 
         var newEventAcl = new EventAcl
         {
@@ -124,10 +126,10 @@
             UserId = userId,
             AccessLevel = EventAccessLevel.Admin
         };
-        DbContext.EventAcls.Add(newEventAcl);
+        dbContext.EventAcls.Add(newEventAcl);
 
-        await DbContext.SaveChangesAsync();
-        _events = DbContext.Events.ToList();
+        await dbContext.SaveChangesAsync();
+        _events = await dbContext.Events.AsNoTracking().ToListAsync();
         await EditEvent(newEvent);
     }
 

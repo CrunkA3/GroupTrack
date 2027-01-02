@@ -15,11 +15,11 @@ public enum AcceptInviteResult
 
 public record AcceptInviteOutcome(AcceptInviteResult Result, ApplicationUser? Inviter);
 
-public class FriendService(ApplicationDbContext dbContext)
+public class FriendService(IDbContextFactory<ApplicationDbContext> factory)
 {
     public static readonly TimeSpan InviteLifetime = TimeSpan.FromDays(7);
 
-    private readonly ApplicationDbContext _dbContext = dbContext;
+    private readonly IDbContextFactory<ApplicationDbContext> _factory = factory;
 
 
 
@@ -38,8 +38,11 @@ public class FriendService(ApplicationDbContext dbContext)
             CreatorId = userId,
             ExpiresAt = DateTimeOffset.UtcNow.Add(InviteLifetime)
         };
-        _dbContext.Invites.Add(invite);
-        await _dbContext.SaveChangesAsync();
+
+        await using var dbContext = await _factory.CreateDbContextAsync();
+
+        dbContext.Invites.Add(invite);
+        await dbContext.SaveChangesAsync();
         return invite;
     }
 
@@ -55,7 +58,9 @@ public class FriendService(ApplicationDbContext dbContext)
     public async Task<List<Invite>> GetActiveInvitesAsync(string userId)
     {
         var now = DateTimeOffset.UtcNow;
-        return await _dbContext.Invites
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        return await dbContext.Invites
+            .AsNoTracking()
             .Where(i => i.CreatorId == userId && i.UsedAt == null && i.RevokedAt == null && i.ExpiresAt > now)
             .OrderByDescending(i => i.CreatedAt)
             .ToListAsync();
@@ -71,7 +76,8 @@ public class FriendService(ApplicationDbContext dbContext)
     /// <returns>A task representing the asynchronous operation.</returns>
     public async Task RevokeInviteAsync(string userId, Guid inviteId)
     {
-        await _dbContext.Invites
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        await dbContext.Invites
             .Where(i => i.Id == inviteId && i.CreatorId == userId && i.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.RevokedAt, DateTimeOffset.UtcNow));
     }
@@ -87,7 +93,9 @@ public class FriendService(ApplicationDbContext dbContext)
     /// <returns>The invite with the given token, or null if no such invite exists.</returns>
     public async Task<Invite?> FindInviteAsync(string token)
     {
-        return await _dbContext.Invites
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        return await dbContext.Invites
+            .AsNoTracking()
             .Include(i => i.Creator)
             .FirstOrDefaultAsync(i => i.Token == token);
     }
@@ -120,9 +128,11 @@ public class FriendService(ApplicationDbContext dbContext)
             return new(AcceptInviteResult.OwnInvite, invite.Creator);
         }
 
+        await using var dbContext = await _factory.CreateDbContextAsync();
+
         if (await AreFriendsAsync(userId, invite.CreatorId))
         {
-            var claimedAlreadyFriends = await _dbContext.Invites
+            var claimedAlreadyFriends = await dbContext.Invites
                 .Where(i => i.Id == invite.Id && i.UsedAt == null && i.RevokedAt == null && i.ExpiresAt > DateTimeOffset.UtcNow)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(i => i.UsedAt, DateTimeOffset.UtcNow)
@@ -142,8 +152,9 @@ public class FriendService(ApplicationDbContext dbContext)
             new Friend { OwnerId = userId, FriendId = invite.CreatorId }
         };
 
+
         // Atomically claim the invite so it can only be used once
-        var claimed = await _dbContext.Invites
+        var claimed = await dbContext.Invites
             .Where(i => i.Id == invite.Id && i.UsedAt == null && i.RevokedAt == null && i.ExpiresAt > DateTimeOffset.UtcNow)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(i => i.UsedAt, DateTimeOffset.UtcNow)
@@ -155,8 +166,8 @@ public class FriendService(ApplicationDbContext dbContext)
             return new(AcceptInviteResult.NotFound, null);
         }
 
-        _dbContext.Friends.AddRange(friendships);
-        await _dbContext.SaveChangesAsync();
+        dbContext.Friends.AddRange(friendships);
+        await dbContext.SaveChangesAsync();
 
         return new(AcceptInviteResult.Accepted, invite.Creator);
     }
@@ -169,7 +180,11 @@ public class FriendService(ApplicationDbContext dbContext)
     /// <param name="userId">The ID of the first user.</param>
     /// <param name="otherUserId">The ID of the second user.</param>
     /// <returns>True if the users are friends; otherwise, false.</returns>
-    public Task<bool> AreFriendsAsync(string userId, string otherUserId) => _dbContext.Friends.AnyAsync(f => f.OwnerId == userId && f.FriendId == otherUserId);
+    public async Task<bool> AreFriendsAsync(string userId, string otherUserId)
+    {
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        return await dbContext.Friends.AnyAsync(f => f.OwnerId == userId && f.FriendId == otherUserId);
+    }
 
 
 
@@ -180,7 +195,8 @@ public class FriendService(ApplicationDbContext dbContext)
     /// <returns>A list of friends for the given user.</returns>
     public async Task<List<Friend>> GetFriendsAsync(string userId)
     {
-        return await _dbContext.Friends
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        return await dbContext.Friends
             .AsNoTracking()
             .Include(f => f.FriendUser)
             .Where(f => f.OwnerId == userId)
@@ -206,7 +222,8 @@ public class FriendService(ApplicationDbContext dbContext)
             throw new InvalidOperationException("Invalid access level.");
         }
 
-        await _dbContext.Friends
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        await dbContext.Friends
             .Where(f => f.OwnerId == userId && f.FriendId == friendId)
             .ExecuteUpdateAsync(s => s.SetProperty(f => f.ShareAllAccessLevel, level));
     }
@@ -221,7 +238,8 @@ public class FriendService(ApplicationDbContext dbContext)
     /// <exception cref="InvalidOperationException"></exception>
     public async Task RemoveFriendAsync(string userId, string friendId)
     {
-        await _dbContext.Friends.Where(f => (f.OwnerId == userId && f.FriendId == friendId) || (f.OwnerId == friendId && f.FriendId == userId)).ExecuteDeleteAsync();
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        await dbContext.Friends.Where(f => (f.OwnerId == userId && f.FriendId == friendId) || (f.OwnerId == friendId && f.FriendId == userId)).ExecuteDeleteAsync();
     }
 
 

@@ -17,7 +17,7 @@
 <PageTitle>Freunde</PageTitle>
 
 <FluentStack HorizontalGap="2">
-    <h3>Freunde</h3>
+    <h1>Freunde</h1>
     <FluentSpacer />
     <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@isBusy" OnClick="CreateInviteAsync">Einladungslink erstellen</FluentButton>
 </FluentStack>
@@ -30,13 +30,13 @@
 <h4>Offene Einladungen</h4>
 <p>Einladungslinks sind einmalig verwendbar und @FriendService.InviteLifetime.Days Tage gültig.</p>
 
-@if (invites.Count == 0)
-{
-    <FluentText>Keine offenen Einladungen.</FluentText>
-}
-else
-{
-    <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+<FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+    @if (invites.Count == 0)
+    {
+        <FluentText>Keine offenen Einladungen.</FluentText>
+    }
+    else
+    {
         @foreach (var invite in invites)
         {
             var link = GetLink(invite);
@@ -52,41 +52,69 @@ else
                 </FluentStack>
             </FluentCard>
         }
-    </FluentStack>
-}
+    }
 
-<h4 style="margin-top: 24px;">Meine Freunde</h4>
+    <FluentSpacer Orientation="Orientation.Vertical" Height="1rem" />
+    <h4>Meine Freunde</h4>
+    <FluentText>Verwalte, welche Berechtigungen deine Freunde für deine Events haben.</FluentText>
 
-@if (friends.Count == 0)
-{
-    <FluentText>Noch keine Freunde. Erstelle einen Einladungslink und teile ihn.</FluentText>
-}
-else
-{
-    <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+    @if (friends.Count == 0)
+    {
+        <FluentCard>
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
+                <FluentText Weight="TextWeight.Semibold">Noch keine Freunde</FluentText>
+                <FluentText>Erstelle einen Einladungslink und teile ihn, um Freunde hinzuzufügen.</FluentText>
+            </FluentStack>
+        </FluentCard>
+    }
+    else
+    {
         @foreach (var friend in friends)
         {
             <FluentCard>
-                <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
-                    <FluentStack Orientation="Orientation.Vertical" VerticalGap="0px">
-                        <FluentText Weight="TextWeight.Semibold">@(string.IsNullOrEmpty(friend.FriendUser.DisplayName) ? friend.FriendUser.UserName : friend.FriendUser.DisplayName)</FluentText>
-                        <FluentText Size="TextSize.Size200">@friend.FriendUser.UserName</FluentText>
+                <FluentStack Orientation="Orientation.Vertical" VerticalGap="12">
+                    <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="12">
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="0">
+                            <FluentText Weight="TextWeight.Semibold">
+                                @(string.IsNullOrEmpty(friend.FriendUser.DisplayName)
+                                    ? friend.FriendUser.UserName
+                                    : friend.FriendUser.DisplayName)
+                            </FluentText>
+                            <FluentText Size="TextSize.Size200">@friend.FriendUser.UserName</FluentText>
+                        </FluentStack>
+
+                        <FluentSpacer />
+
+                        <FluentButton Appearance="ButtonAppearance.Subtle"
+                                      IconStart="@(new Icons.Regular.Size20.Delete())"
+                                      OnClick="@(() => RemoveAsync(friend))">
+                            Entfernen
+                        </FluentButton>
                     </FluentStack>
-                    <FluentSpacer />
-                    <FluentSelect Value="@(friend.ShareAllAccessLevel)" ValueChanged="@(e => SetShareAllAsync(friend, e))"
+
+                    <FluentSelect Value="@(friend.ShareAllAccessLevel)"
+                                  ValueChanged="@(e => SetShareAllAsync(friend, e))"
                                   Label="Alle meine Events teilen"
-                                  TOption="EventAccessLevel" TValue="EventAccessLevel">
+                                  TOption="EventAccessLevel"
+                                  TValue="EventAccessLevel">
                         <FluentOption Value="@(EventAccessLevel.None)">Nicht teilen</FluentOption>
                         <FluentOption Value="@(EventAccessLevel.Read)">Viewer</FluentOption>
                         <FluentOption Value="@(EventAccessLevel.Write)">Editor</FluentOption>
                         <FluentOption Value="@(EventAccessLevel.Admin)">Admin</FluentOption>
                     </FluentSelect>
-                    <FluentButton Appearance="ButtonAppearance.Subtle" BackgroundColor="var(--error)" IconStart="@(new Icons.Regular.Size48.Delete())" OnClick="@(() => RemoveAsync(friend))">Entfernen</FluentButton>
                 </FluentStack>
             </FluentCard>
         }
-    </FluentStack>
-}
+    }
+</FluentStack>
+
+
+
+
+
+
+
+
 
 @code {
     [CascadingParameter]

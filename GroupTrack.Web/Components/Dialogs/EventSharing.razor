@@ -1,0 +1,148 @@
+﻿@using System.Data.Common
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
+@using GroupTrack.Web.Data
+
+@inject EventService EventService
+@inject FriendService FriendService
+@inject IDialogService DialogService
+
+@rendermode InteractiveServer
+
+<FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
+    <FluentText Weight="TextWeight.Semibold">Freigaben</FluentText>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <FluentMessageBar Intent="MessageBarIntent.Error">@_error</FluentMessageBar>
+    }
+
+    @if (!_accessRevoked)
+    {
+        @foreach (var acl in _acls)
+        {
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+                <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                    <FluentText>@Name(acl.User)</FluentText>
+                    @if (acl.UserId == _userId)
+                    {
+                        <FluentText Size="TextSize.Size200">(du, @LevelName(acl.AccessLevel))</FluentText>
+                    }
+                    else
+                    {
+                        <FluentSelect Value="@(acl.AccessLevel)" ValueChanged="@(e => SetAsync(acl.UserId, e))" TOption="EventAccessLevel" TValue="EventAccessLevel">
+                            <FluentOption value="@(EventAccessLevel.Read)">Viewer</FluentOption>
+                            <FluentOption value="@(EventAccessLevel.Write)">Editor</FluentOption>
+                            <FluentOption value="@(EventAccessLevel.Admin)">Admin</FluentOption>
+                        </FluentSelect>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" IconStart="@(new Icons.Regular.Size16.Dismiss())" OnClick="@(() => RemoveAsync(acl.UserId))" />
+                    }
+                </FluentStack>
+            </FluentStack>
+        }
+
+        @if (_candidates.Count > 0)
+        {
+            <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="8">
+                <FluentSelect Items="_candidates" @bind-Value="_selected" Placeholder="Freund auswählen" OptionText="@(c => c.Name)" />
+                <FluentSelect @bind-Value="_newLevel" TOption="EventAccessLevel" TValue="EventAccessLevel">
+                    <FluentOption value="@(EventAccessLevel.Read)">Viewer</FluentOption>
+                    <FluentOption value="@(EventAccessLevel.Write)">Editor</FluentOption>
+                    <FluentOption value="@(EventAccessLevel.Admin)">Admin</FluentOption>
+                </FluentSelect>
+                <FluentButton IconStart="@(new Icons.Regular.Size20.Add())" Disabled="@(!_selected.HasValue)" OnClick="AddAsync">Teilen</FluentButton>
+            </FluentStack>
+        }
+        else if (_acls.Count <= 1)
+        {
+            <FluentText Size="TextSize.Size200">Lade zuerst Freunde über „Freunde“ ein, um Events zu teilen.</FluentText>
+        }
+    }
+</FluentStack>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid EventId { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
+    private string _userId = string.Empty;
+    private (string Id, string Name)? _selected;
+    private EventAccessLevel _newLevel = EventAccessLevel.Read;
+    private string? _error;
+    private bool _accessRevoked;
+    private List<EventAcl> _acls = [];
+    private List<(string Id, string Name)> _candidates = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateTask;
+        _userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        await LoadSafelyAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _acls = await EventService.GetAclsAsync(_userId, EventId);
+        var taken = _acls.Select(a => a.UserId).ToHashSet();
+        var friends = await FriendService.GetFriendsAsync(_userId);
+        _candidates = friends
+            .Where(f => !taken.Contains(f.FriendId))
+            .Select(f => (f.FriendId, Name(f.FriendUser)))
+            .ToList();
+        _selected = null;
+    }
+
+    private Task AddAsync() => EventService.SetAccessAsync(_userId, EventId, _selected!.Value.Id, (EventAccessLevel)_newLevel);
+
+    private async Task SetAsync(string targetUserId, EventAccessLevel? value)
+    {
+        if (!value.HasValue || !Enum.IsDefined(value.Value) || value.Value == EventAccessLevel.None)
+        {
+            return;
+        }
+
+        await EventService.SetAccessAsync(_userId, EventId, targetUserId, value.Value);
+    }
+
+    private Task RemoveAsync(string targetUserId) => EventService.RemoveAccessAsync(_userId, EventId, targetUserId);
+
+ 
+
+    private async Task LoadSafelyAsync()
+    {
+        try
+        {
+            await LoadAsync();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            AccessRevoked();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or DbException)
+        {
+            _error = "Die Freigaben konnten nicht geladen werden.";
+        }
+    }
+
+    private void AccessRevoked()
+    {
+        _accessRevoked = true;
+        _acls.Clear();
+        _candidates.Clear();
+        _selected = null;
+        _error = "Deine Berechtigung hat sich geändert. Schließe den Dialog und öffne ihn erneut.";
+    }
+
+    private static string LevelName(EventAccessLevel level) => level switch
+    {
+        EventAccessLevel.Read => "Viewer",
+        EventAccessLevel.Write => "Editor",
+        EventAccessLevel.Admin => "Admin",
+        _ => "-"
+    };
+
+    private static string Name(ApplicationUser user)
+        => string.IsNullOrEmpty(user.DisplayName) ? user.UserName ?? string.Empty : user.DisplayName;
+}

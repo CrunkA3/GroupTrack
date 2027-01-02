@@ -1,48 +1,94 @@
 ﻿@inherits FluentDialogInstance
 
-@using Microsoft.EntityFrameworkCore
 @using System.ComponentModel.DataAnnotations
+@using System.Security.Claims
+@using GroupTrack.Web.API.Services
 @using GroupTrack.Web.Components.Shared
 @using GroupTrack.Web.Data
 @using GroupTrack.Web.Helper
 @using GroupTrack.Web.Validation
+@using Microsoft.EntityFrameworkCore
 
-@inject ApplicationDbContext DbContext
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject IDialogService DialogService
+@inject EventService EventService
+@inject AuthenticationStateProvider AuthStateProvider
 
 <FluentDialogBody>
-    @if (_input is null)
-    {
-        <FluentSpinner Size="SpinnerSize.Large" />
-    }
-    else
-    {
-        <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
-            <FluentTextInput Label="Name" Value="@_input.Name" Style="max-width: 100%;"
-                             ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
-                             Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
+    <FluentStack Orientation="Orientation.Vertical" HorizontalGap="8">
 
-            <DateTimePicker Label="Start Date" Value="@_input.StartDate" ValueChanged="StartDateChanged" />
-            <DateTimePicker Label="End Date" Value="@_input.EndDate" ValueChanged="EndDateChanged" />
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Error">@_error</FluentMessageBar>
+        }
+
+        @if (_input is null)
+        {
+            <FluentSpinner Size="SpinnerSize.Large" />
+        }
+        else if (_access < EventAccessLevel.Read)
+        { }
+        else if (_access < EventAccessLevel.Write)
+        {
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="2">
+                <FluentText Weight="TextWeight.Semibold">@_input.Name</FluentText>
+                <FluentText>@_input.StartDate?.DateTime.ToString("f") – @_input.EndDate?.DateTime.ToString("f")</FluentText>
+                @foreach (var route in _input.Routes)
+                {
+                    <FluentCard>
+                        <FluentStack Orientation="Orientation.Vertical" VerticalGap="4">
+                            <FluentText Weight="TextWeight.Semibold">@route.Name</FluentText>
+                            <ParticipantsEditor RouteId="@route.Id" CanEdit="false" />
+                        </FluentStack>
+                    </FluentCard>
+                }
+            </FluentStack>
+        }
+        else
+        {
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
+                <FluentTextInput Label="Name" Value="@_input.Name" Style="max-width: 100%;"
+                                 ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
+                                 Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
+
+                <DateTimePicker Label="Start Date" Value="@_input.StartDate" ValueChanged="StartDateChanged" />
+                <DateTimePicker Label="End Date" Value="@_input.EndDate" ValueChanged="EndDateChanged" />
 
 
 
 
-            @foreach (var route in _input.Routes)
-            {
-                <EventRouteItem Route="@route" OnRouteDeleteClicked="OnRouteDeleteClicked" />
-            }
-            <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
-        </FluentStack>
-    }
+                @foreach (var route in _input.Routes)
+                {
+                    <EventRouteItem Route="@route" OnRouteDeleteClicked="OnRouteDeleteClicked" />
+                }
+
+                <FluentSpacer Orientation="Orientation.Vertical" />
+                <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size20.Add())" OnClick="AddRoute">Add Route</FluentButton>
+
+                @if (_access >= EventAccessLevel.Admin)
+                {
+                    <FluentSpacer Orientation="Orientation.Vertical" Height="1rem" />
+                    <EventSharing EventId="@_input.Id" />
+                }
+            </FluentStack>
+        }
+    </FluentStack>
 </FluentDialogBody>
 
+
+
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationStateTask { get; set; } = default!;
+
     [Parameter, EditorRequired]
     public Guid? EventId { get; set; }
 
     private EventInput? _input;
 
+    private EventAccessLevel _access;
+    private string _userId = string.Empty;
+    private string? _error;
 
     private FluentValidationResult nameValidationResult = new();
 
@@ -52,13 +98,22 @@
     {
         await Task.Yield();
 
-        var e = await DbContext.Events.FindAsync(EventId);
+        var authState = await AuthenticationStateTask;
+        _userId = authState?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+
+        var e = await EventService.GetEventAsync(_userId, EventId ?? Guid.Empty);
         if (e is null)
         {
-            throw new InvalidOperationException($"Event with ID {EventId} not found.");
+            await DialogInstance.CloseAsync("closed");
+            return;
         }
 
-
+        _access = await EventService.GetAccessAsync(_userId, e.Id);
+        if (_access < EventAccessLevel.Read)
+        {
+            await DialogInstance.CloseAsync("closed");
+            return;
+        }
 
         var editEvent = new EventDialog.EventInput
         {
@@ -69,11 +124,13 @@
         };
         _input = editEvent;
 
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
 
-        var eventRoutes = await DbContext.EventRoutes
-        .Where(r => r.EventId == e.Id)
-        .Include(r => r.RoutePoints)
-        .ToListAsync();
+        var eventRoutes = await dbContext.EventRoutes
+            .AsNoTracking()
+            .Where(r => r.EventId == e.Id)
+            .Include(r => r.RoutePoints)
+            .ToListAsync();
 
         editEvent.Routes.AddRange(eventRoutes.Select(r => new EventRouteItem.EventRouteInput
         {
@@ -107,10 +164,11 @@
 
         TimeZoneInfo timeZoneInfo = TimeZoneInfo.Local;
 
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
 
 
         var counter = 1;
-        var existingRoutes = await DbContext.EventRoutes
+        var existingRoutes = await dbContext.EventRoutes
             .Where(r => r.EventId == _input.Id && r.Name.StartsWith(baseRouteName))
             .ToListAsync<EventRoute>();
 
@@ -138,8 +196,8 @@
             EndDate = new(eventRoute.EndDate, _input.EndDate?.TimeZone ?? TimeZoneInfo.Local)
         };
 
-        DbContext.Add(eventRoute);
-        await DbContext.SaveChangesAsync();
+        dbContext.Add(eventRoute);
+        await dbContext.SaveChangesAsync();
 
         _input.Routes.Add(eventRouteInput);
     }
@@ -149,9 +207,11 @@
         var routeToDelete = _input?.Routes.FirstOrDefault(r => r.Id == routeId);
         if (routeToDelete is not null)
         {
+            await using var dbContext = await DbFactory.CreateDbContextAsync();
+
             _input?.Routes.Remove(routeToDelete);
 
-            await DbContext.EventRoutes
+            await dbContext.EventRoutes
                 .Where(r => r.Id == routeId)
                 .Include(r => r.RoutePoints)
                 .ExecuteDeleteAsync();
@@ -165,7 +225,9 @@
             return;
         }
 
-        var result = await DbContext.UpdatePropertyAsync<EventInput, Event, string>(
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+
+        var result = await dbContext.UpdatePropertyAsync<EventInput, Event, string>(
                 _input,
                 value,
                 x => x.Name,
@@ -189,13 +251,17 @@
         {
             return;
         }
+
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+
         _input.StartDate = value;
-        var eventToUpdate = await DbContext.Events.FindAsync(_input.Id);
+
+        var eventToUpdate = await dbContext.Events.FindAsync(_input.Id);
         if (eventToUpdate is not null)
         {
             eventToUpdate.StartDate = value.DateTime;
             eventToUpdate.StartDateTimeZoneId = value.TimeZone.Id;
-            await DbContext.SaveChangesAsync();
+            await dbContext.SaveChangesAsync();
         }
     }
 
@@ -205,13 +271,16 @@
         {
             return;
         }
+
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+
         _input.EndDate = value;
-        var eventToUpdate = await DbContext.Events.FindAsync(_input.Id);
+        var eventToUpdate = await dbContext.Events.FindAsync(_input.Id);
         if (eventToUpdate is not null)
         {
             eventToUpdate.EndDate = value.DateTime;
             eventToUpdate.EndDateTimeZoneId = value.TimeZone.Id;
-            await DbContext.SaveChangesAsync();
+            await dbContext.SaveChangesAsync();
         }
     }
 
@@ -235,7 +304,9 @@
                 return;
             }
 
-            await DbContext.Events
+            await using var dbContext = await DbFactory.CreateDbContextAsync();
+
+            await dbContext.Events
                 .Where(e => e.Id == _input.Id)
                 .ExecuteDeleteAsync();
 

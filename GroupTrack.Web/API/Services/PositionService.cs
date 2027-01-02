@@ -5,9 +5,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GroupTrack.Web.API.Services;
 
-public partial class PositionService(ILogger<PositionService> logger, ILogger<EventService> eventLogger, ApplicationDbContext dbContext)
+public partial class PositionService(ILogger<PositionService> logger, EventService eventService, ApplicationDbContext dbContext)
 {
     private readonly ILogger _logger = logger;
+    private readonly EventService _eventService = eventService;
     private readonly ApplicationDbContext _dbContext = dbContext;
 
 
@@ -40,9 +41,7 @@ public partial class PositionService(ILogger<PositionService> logger, ILogger<Ev
 
     public async Task<IEnumerable<PositionResponseTrack>> GetPositionsAsync(string userId, Guid eventId)
     {
-        var eventService = new EventService(eventLogger, _dbContext);
-        var e = await eventService.GetEventAsync(userId, eventId);
-           
+        var e = await _eventService.GetEventAsync(userId, eventId);
 
         var positions = await _dbContext.PositionData
             .Where(p => p.UserId == userId && p.Date >= e.StartDate && p.Date <= e.EndDate)

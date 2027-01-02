@@ -8,7 +8,7 @@
 
 @implements IAsyncDisposable
 
-@inject ApplicationDbContext DbContext
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject IDialogService DialogService
 @inject IJSRuntime JS
 
@@ -21,7 +21,7 @@
     }
     else
     {
-        <FluentStack Orientation="Orientation.Vertical" HorizontalGap="2" VerticalGap="2">
+        <FluentStack Orientation="Orientation.Vertical" VerticalGap="8">
             <FluentTextInput Label="Route" Value="@Route.Name" Style="max-width: 100%;"
                              ValueChanged="NameChanged" Immediate="true" ImmediateDelay="500"
                              Message="@nameValidationResult.Message" MessageState="nameValidationResult.MessageState" MessageCondition="nameValidationResult.DisplayCondition" />
@@ -90,9 +90,11 @@
                 }
 
             }
+            
+            <ParticipantsEditor RouteId="@Route!.Id" CanEdit="true" />
 
             <FluentButton BackgroundColor="var(--error)" IconStart="@(new Icons.Regular.Size20.Delete())" OnClick="@(() => OnDeleteClicked(Route!.Id))">
-                Delete
+                Delete Route
             </FluentButton>
         </FluentStack>
     }
@@ -109,7 +111,7 @@
 
     [Parameter, EditorRequired]
     public EventRouteInput? Route { get; set; }
-    
+
     [Parameter, EditorRequired]
     public EventCallback<Guid> OnRouteDeleteClicked { get; set; }
 
@@ -194,6 +196,12 @@
         }
     }
 
+
+
+    /// <summary>
+    /// Gets the GeoJSON representation of the GPX data.
+    /// </summary>
+    /// <returns>An object representing the GeoJSON data.</returns>
     private object GetGpxGeoJson()
     {
         if (Route?.Points is not null || Route?.Points.Count > 0)
@@ -230,7 +238,11 @@
 
 
 
-
+    /// <summary>
+    /// Handles changes to the route name by updating the corresponding route name in the database.
+    /// </summary>
+    /// <param name="value">The new route name value.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
     private async Task NameChanged(string value)
     {
         if (Route is null)
@@ -238,7 +250,9 @@
             return;
         }
 
-        var result = await DbContext.UpdatePropertyAsync<EventRouteInput, EventRoute, string>(
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+
+        var result = await dbContext.UpdatePropertyAsync<EventRouteInput, EventRoute, string>(
                 Route,
                 value,
                 x => x.Name,
@@ -255,22 +269,38 @@
         }
     }
 
+
+
+    /// <summary>
+    /// Handles changes to the start date by updating the corresponding route start date in the database.
+    /// </summary>
+    /// <param name="value">The new start date value.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
     private async Task StartDateChanged(DateTimePicker.DateTimeInput? value)
     {
         if (Route is null || value is null)
         {
             return;
         }
+
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+
         Route.StartDate = value;
-        var routeToUpdate = await DbContext.EventRoutes.FindAsync(Route.Id);
+        var routeToUpdate = await dbContext.EventRoutes.FindAsync(Route.Id);
         if (routeToUpdate is not null)
         {
             routeToUpdate.StartDate = value.DateTime;
             routeToUpdate.StartDateTimeZoneId = value.TimeZone.Id;
-            await DbContext.SaveChangesAsync();
+            await dbContext.SaveChangesAsync();
         }
     }
 
+
+    /// <summary>
+    /// Handles changes to the end date by updating the corresponding route end date in the database.
+    /// </summary>
+    /// <param name="value">The new end date value.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
     private async Task EndDateChanged(DateTimePicker.DateTimeInput? value)
     {
         if (Route is null || value is null)
@@ -278,18 +308,25 @@
             return;
         }
         Route.EndDate = value;
-        var routeToUpdate = await DbContext.EventRoutes.FindAsync(Route.Id);
+
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
+
+        var routeToUpdate = await dbContext.EventRoutes.FindAsync(Route.Id);
         if (routeToUpdate is not null)
         {
             routeToUpdate.EndDate = value.DateTime;
             routeToUpdate.EndDateTimeZoneId = value.TimeZone.Id;
-            await DbContext.SaveChangesAsync();
+            await dbContext.SaveChangesAsync();
         }
     }
 
 
 
-
+    /// <summary>
+    /// Handles the event when a file is uploaded.
+    /// </summary>
+    /// <param name="file">The uploaded file event arguments.</param>
+    /// <returns>A task that represents the asynchronous operation.</returns>
     async Task OnFileUploadedAsync(FluentInputFileEventArgs file)
     {
         UploadProgressPercent = file.ProgressPercent;
@@ -303,6 +340,10 @@
     }
 
 
+    /// <summary>
+    /// Handles changes to the route by updating the corresponding route points in the database.
+    /// </summary>
+    /// <returns>A task that represents the asynchronous operation.</returns>
     async Task OnRouteChanged()
     {
         var newPoints = Gpx?.GetSelectedRoutePoints().Select(p => new EventRoutePoint
@@ -316,10 +357,12 @@
 
         mapInitialized = false;
 
-        DbContext.AddRange(newPoints);
+        await using var dbContext = await DbFactory.CreateDbContextAsync();
 
-        await DbContext.EventRoutePoints.Where(rp => rp.EventRouteId == Route!.Id).ExecuteDeleteAsync();
-        await DbContext.SaveChangesAsync();
+        dbContext.AddRange(newPoints);
+
+        await dbContext.EventRoutePoints.Where(rp => rp.EventRouteId == Route!.Id).ExecuteDeleteAsync();
+        await dbContext.SaveChangesAsync();
     }
 
 
