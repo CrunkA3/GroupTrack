@@ -27,7 +27,7 @@ public static class EventEndpoint
     }
 
 
-    private static async Task<IResult> GetEventsAsync(IEventService eventService, ClaimsPrincipal user)
+    private static async Task<IResult> GetEventsAsync(EventService eventService, ClaimsPrincipal user)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId))
@@ -38,7 +38,7 @@ public static class EventEndpoint
         return Results.Ok(events);
     }
 
-    private static async Task<IResult> GetEventRoutesAsync(Guid eventId, IEventService eventService, ClaimsPrincipal user)
+    private static async Task<IResult> GetEventRoutesAsync(Guid eventId, EventService eventService, ClaimsPrincipal user)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId))

@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GroupTrack.Web.API.Services;
 
-public partial class EventService(ILogger<EventService> logger, ApplicationDbContext dbContext) : IEventService
+public partial class EventService(ILogger<EventService> logger, ApplicationDbContext dbContext)
 {
     private readonly ILogger _logger = logger;
     private readonly ApplicationDbContext _dbContext = dbContext;

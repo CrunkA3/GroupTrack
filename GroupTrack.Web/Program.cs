@@ -28,7 +28,7 @@ builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 builder.Services.AddScoped<ApiTokenService>();
 builder.Services.AddScoped<IPositionService, PositionService>();
-builder.Services.AddScoped<IEventService, EventService>();
+builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<FriendService>();
 
 builder.Services
