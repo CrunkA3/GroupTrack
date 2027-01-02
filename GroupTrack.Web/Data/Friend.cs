@@ -26,5 +26,7 @@ public class Friend
 
     public EventAccessLevel ShareAllAccessLevel { get; set; } = EventAccessLevel.None;
 
+    public bool ShareToday { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

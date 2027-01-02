@@ -309,6 +309,9 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("ShareAllAccessLevel")
                     .HasColumnType("int");
 
+                b.Property<bool>("ShareToday")
+                    .HasColumnType("bit");
+
                 b.HasKey("Id");
 
                 b.HasIndex("FriendId");

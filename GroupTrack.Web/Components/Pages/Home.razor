@@ -16,6 +16,58 @@
 
 <div class="full-height-page">
     <div id="map" style="flex: 1;"></div>
+    <div class="map-controls-overlay">
+        <FluentCard Class="map-selection-card">
+            <FluentSelect Label="Ansicht auswählen" TOption="string" TValue="string"
+                          Value="@selection" ValueChanged="@SelectModeAsync" Disabled="@(!eventsLoaded)">
+                <FluentOption Value="@("")">Ansicht auswählen</FluentOption>
+                <FluentOption Value="@("today")">Heute</FluentOption>
+                @foreach (var mapEvent in events)
+                {
+                    <FluentOption Value="@mapEvent.Id">@mapEvent.Name</FluentOption>
+                }
+            </FluentSelect>
+            @if (eventsError)
+            {
+                <FluentText Size="TextSize.Size200">Events konnten nicht geladen werden.</FluentText>
+            }
+        </FluentCard>
+        @if (!string.IsNullOrEmpty(selection))
+        {
+            <FluentCard Class="participant-control" aria-label="Personen auf der Karte">
+                <FluentText Weight="TextWeight.Semibold">@(selection == "today" ? "Heute" : "Teilnehmer")</FluentText>
+                @if (participantMessage is not null)
+                {
+                    <FluentText Size="TextSize.Size200">@participantMessage</FluentText>
+                }
+                else if (participants.Count == 0)
+                {
+                    <FluentText Size="TextSize.Size200">Keine Personen verfügbar.</FluentText>
+                }
+                else
+                {
+                    <ul>
+                        @foreach (var person in participants)
+                        {
+                            <li @key="person.ItemId">
+                                <FluentButton Class="participant-button"
+                                              Appearance="@(selectedAthleteId == person.ItemId ? ButtonAppearance.Primary : ButtonAppearance.Subtle)"
+                                              aria-pressed="@(selectedAthleteId == person.ItemId ? "true" : "false")"
+                                              OnClick="@(() => SelectAthleteAsync(person.ItemId))">
+                                    <span class="participant-color" style="@($"background-color:{person.Color}")"></span>
+                                    <span class="participant-name">@person.Name</span>
+                                    @if (!person.HasPosition)
+                                    {
+                                        <span class="participant-status">Kein Track</span>
+                                    }
+                                </FluentButton>
+                            </li>
+                        }
+                    </ul>
+                }
+            </FluentCard>
+        }
+    </div>
 </div>
 
 
@@ -25,9 +77,90 @@
 @code {
     private IJSObjectReference? mapModule;
     private bool mapInitialized;
+    private bool eventsLoaded;
+    private bool eventsError;
     private string? initializedMapId;
+    private DotNetObjectReference<Home>? selfReference;
+    private string selection = "";
+    private string? selectedAthleteId;
+    private string? participantMessage;
+    private List<MapParticipant> participants = [];
+    private List<MapEvent> events = [];
 
+    public sealed class MapEvent
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+    }
 
+    public sealed class MapParticipant
+    {
+        public string ItemId { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Color { get; set; } = "";
+        public bool HasPosition { get; set; }
+    }
+
+    [JSInvokable]
+    public Task UpdateEvents(List<MapEvent> availableEvents, bool failed)
+    {
+        events = availableEvents;
+        eventsError = failed;
+        eventsLoaded = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task UpdateParticipants(string selected, List<MapParticipant> people, string? message)
+    {
+        if (selection != selected)
+        {
+            selectedAthleteId = null;
+        }
+        selection = selected;
+        participants = people;
+        participantMessage = message;
+        if (selectedAthleteId is not null && !people.Any(p => p.ItemId == selectedAthleteId))
+        {
+            selectedAthleteId = null;
+        }
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SelectAthleteAsync(string id)
+    {
+        selectedAthleteId = selectedAthleteId == id ? null : id;
+        if (mapModule is not null)
+        {
+            try
+            {
+                await mapModule.InvokeVoidAsync("selectAthlete", "map", selectedAthleteId);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The browser has disconnected.
+            }
+        }
+    }
+
+    private async Task SelectModeAsync(string? value)
+    {
+        selection = value ?? "";
+        participants.Clear();
+        participantMessage = null;
+        selectedAthleteId = null;
+        if (mapModule is not null)
+        {
+            try
+            {
+                await mapModule.InvokeVoidAsync("selectMode", "map", selection);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The browser has disconnected.
+            }
+        }
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -43,11 +176,13 @@
             mapModule ??= await JS.InvokeAsync<IJSObjectReference>(
                 "import", "./js/homeMap.js");
 
+            selfReference ??= DotNetObjectReference.Create(this);
 
             var initialized = await mapModule.InvokeAsync<bool>(
                 "initializeMap",
                 containerId,
-                null);
+                null,
+                selfReference);
 
             if (initialized)
             {
@@ -85,6 +220,7 @@
                 // Verbindung zum Browser wurde bereits beendet.
             }
         }
+        selfReference?.Dispose();
     }
 
 }
