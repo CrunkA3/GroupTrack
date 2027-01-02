@@ -75,6 +75,26 @@ public partial class EventService(ILogger<EventService> logger, ApplicationDbCon
     }
 
 
+    /// <summary>
+    /// Gets a specific event by its ID, ensuring that the user has access to it.
+    /// </summary>
+    /// <param name="userId">The ID of the user.</param>
+    /// <param name="eventId">The ID of the event.</param>
+    /// <returns>The event.</returns>
+    /// <exception cref="InvalidOperationException"></exception>
+    /// <exception cref="UnauthorizedAccessException"></exception>
+    public async Task<Event> GetEventAsync(string userId, Guid eventId)
+    {
+        var e = await _dbContext.Events.FirstOrDefaultAsync(e => e.Id == eventId) ?? throw new InvalidOperationException("Event not found.");
+
+        if (!await VisibleEventsQuery(userId).AnyAsync(p => p.EventId == eventId))
+        {
+            throw new UnauthorizedAccessException("User does not have access to this event.");
+        }
+
+        return e;
+    }
+
 
 
     /// <summary>

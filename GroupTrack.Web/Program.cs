@@ -7,12 +7,18 @@ using GroupTrack.Web.Data;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services
+    .AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo("/app/keys"))
+    .SetApplicationName("GroupTrack");
 
 // Add service defaults & Aspire client integrations.
 builder.AddServiceDefaults();
@@ -27,7 +33,7 @@ builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 builder.Services.AddScoped<ApiTokenService>();
-builder.Services.AddScoped<IPositionService, PositionService>();
+builder.Services.AddScoped<PositionService>();
 builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<FriendService>();
 

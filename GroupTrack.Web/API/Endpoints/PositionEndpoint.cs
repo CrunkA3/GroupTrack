@@ -1,6 +1,7 @@
 ﻿using GroupTrack.Web.API.Data;
 using GroupTrack.Web.API.Services;
 using GroupTrack.Web.Data;
+using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 
 namespace GroupTrack.Web.API.Endpoints;
@@ -24,7 +25,7 @@ public static class PositionEndpoint
         return app;
     }
 
-    private static async Task<IResult> UpdatePosition(PositionUpdateRequest request, IPositionService positionService, ClaimsPrincipal user)
+    private static async Task<IResult> UpdatePosition(PositionUpdateRequest request, PositionService positionService, ClaimsPrincipal user)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -38,14 +39,16 @@ public static class PositionEndpoint
     }
 
 
-    private static async Task<IResult> GetPositionsAsync(IPositionService positionService, ClaimsPrincipal user)
+    private static async Task<IResult> GetPositionsAsync(PositionService positionService, ClaimsPrincipal user, [FromQuery] Guid eventId)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId))
         {
             return Results.Unauthorized();
         }
-        var positions = await positionService.GetPositionsAsync(userId);
+
+        var positions = await positionService.GetPositionsAsync(userId, eventId);
+
         return Results.Ok(positions);
     }
 }
