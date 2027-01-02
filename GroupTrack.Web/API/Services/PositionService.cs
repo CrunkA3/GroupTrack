@@ -43,25 +43,66 @@ public partial class PositionService(ILogger<PositionService> logger, EventServi
     {
         var e = await _eventService.GetEventAsync(userId, eventId);
 
-        var positions = await _dbContext.PositionData
-            .Where(p => p.UserId == userId && p.Date >= e.StartDate && p.Date <= e.EndDate)
-            .Include(p => p.User)
+        var users = _dbContext.Users.Where(u => u.Id == userId ||
+            _dbContext.EventParticipants.Any(p => p.UserId == u.Id && p.EventRoute.EventId == eventId));
+        return await GetTracksAsync(users, e.StartDate, e.EndDate, inclusiveEnd: true);
+    }
+
+    public async Task<IEnumerable<PositionResponseTrack>> GetTodayAsync(string userId, TimeZoneInfo timeZone)
+    {
+        var today = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).Date;
+        var start = DayBoundaryToUtc(today, timeZone);
+        var end = DayBoundaryToUtc(today.AddDays(1), timeZone);
+        var users = _dbContext.Users.Where(u => u.Id == userId ||
+            _dbContext.Friends.Any(f => f.OwnerId == u.Id && f.FriendId == userId && f.ShareToday));
+        return await GetTracksAsync(users, start, end, inclusiveEnd: false);
+    }
+
+    private static DateTime DayBoundaryToUtc(DateTime boundary, TimeZoneInfo timeZone)
+    {
+        if (timeZone.IsInvalidTime(boundary))
+        {
+            var invalid = boundary;
+            do
+            {
+                boundary = boundary.AddMinutes(1);
+            } while (timeZone.IsInvalidTime(boundary));
+
+            while (boundary.Ticks - invalid.Ticks > 1)
+            {
+                var middle = invalid.AddTicks((boundary.Ticks - invalid.Ticks) / 2);
+                if (timeZone.IsInvalidTime(middle))
+                    invalid = middle;
+                else
+                    boundary = middle;
+            }
+        }
+
+        if (timeZone.IsAmbiguousTime(boundary))
+            return new DateTimeOffset(boundary, timeZone.GetAmbiguousTimeOffsets(boundary).Max()).UtcDateTime;
+
+        return TimeZoneInfo.ConvertTimeToUtc(boundary, timeZone);
+    }
+
+    private async Task<IEnumerable<PositionResponseTrack>> GetTracksAsync(
+        IQueryable<ApplicationUser> users, DateTimeOffset start, DateTimeOffset end, bool inclusiveEnd)
+    {
+        var people = await users.AsNoTracking().ToListAsync();
+        var positions = await _dbContext.PositionData.AsNoTracking()
+            .Where(p => users.Any(u => u.Id == p.UserId) && p.Date >= start &&
+                (p.Date < end || (inclusiveEnd && p.Date == end)))
+            .OrderBy(p => p.Date)
             .ToListAsync();
 
-        LogRetrievingPositions(userId, positions.Count);
-
-        var result = positions
-            .GroupBy(x => x.User)
-            .Select(x => new PositionResponseTrack
+        var positionsByUser = positions.ToLookup(p => p.UserId);
+        return people.Select(user => new PositionResponseTrack
             {
-                ItemId = x.Key.Id,
-                UserName = x.Key.UserName ?? x.Key.Id,
-                DisplayName = x.Key.DisplayName ?? x.Key.UserName ?? x.Key.Id,
-                ShortName = x.Key.ShortName ?? x.Key.DisplayName ?? x.Key.UserName ?? x.Key.Id,
-                Positions = x.OrderBy(p => p.Date).Select(p => new PositionResponsePosition { Latitude = p.Latitude, Longitude = p.Longitude })
+                ItemId = user.Id,
+                UserName = user.UserName ?? user.Id,
+                DisplayName = user.DisplayName ?? user.UserName ?? user.Id,
+                ShortName = user.ShortName ?? user.DisplayName ?? user.UserName ?? user.Id,
+                Positions = positionsByUser[user.Id].Select(p => new PositionResponsePosition { Latitude = p.Latitude, Longitude = p.Longitude })
             });
-
-        return result;
     }
 
 

@@ -4,12 +4,13 @@ const maps = new Map();
 const EVENTS_API = '/api/events';
 const POSITIONS_API = '/api/position';
 const UPDATE_INTERVAL = 10000;
+const TODAY = 'today';
 const athleteColors = [
     '#FF3B30', '#007AFF', '#34C759', '#FF9500',
     '#AF52DE', '#00C7BE', '#FF2D55', '#FFD60A'
 ];
 
-export function initializeMap(containerId, eventId = null) {
+export function initializeMap(containerId, eventId = null, dotNetRef = null) {
     const container = document.getElementById(containerId);
     if (!container) return false;
 
@@ -30,7 +31,8 @@ export function initializeMap(containerId, eventId = null) {
         // null until the selected event's first response has arrived
         routeFeatures: null,
         athleteBounds: null,
-        updateSequence: 0
+        updateSequence: 0,
+        selectedAthleteId: null
     };
 
     const map = new maplibregl.Map({
@@ -191,6 +193,33 @@ export function initializeMap(containerId, eventId = null) {
         for (const marker of state.athleteMarkers.values()) marker.remove();
         state.athleteMarkers.clear();
         state.athleteColorMap.clear();
+        state.selectedAthleteId = null;
+        notifyParticipants([]);
+        updateHighlight();
+    }
+
+    function notifyParticipants(tracks, message = null) {
+        if (!dotNetRef || state.disposed) return;
+        const people = tracks.map(track => ({
+            itemId: track.itemId,
+            name: track.displayName || track.userName || track.itemId,
+            color: getAthleteColor(track.itemId),
+            hasPosition: (track.positions ?? []).some(p => validPosition(track.itemId, p))
+        }));
+        dotNetRef.invokeMethodAsync('UpdateParticipants', state.selectedEventId, people, message)
+            .catch(error => { if (!state.disposed) console.error('Failed to update participant list:', error); });
+    }
+
+    function updateHighlight() {
+        const selected = state.selectedAthleteId;
+        if (map.getLayer('athlete-routes-layer')) {
+            map.setPaintProperty('athlete-routes-layer', 'line-opacity', selected ? 0.3 : 0.9);
+            map.setFilter('athlete-highlight-layer', ['==', ['get', 'itemId'], selected ?? '']);
+        }
+        state.updateHighlight = updateHighlight;
+        for (const [id, marker] of state.athleteMarkers) {
+            marker.getElement().style.opacity = selected && id !== selected ? '0.4' : '1';
+        }
     }
 
     // Fits once both requests have settled, so the response order does not matter.
@@ -216,7 +245,9 @@ export function initializeMap(containerId, eventId = null) {
         const sequence = ++state.updateSequence;
         const requestedEventId = state.selectedEventId;
         try {
-            const url = `${POSITIONS_API}?eventId=${encodeURIComponent(requestedEventId)}`;
+            const url = requestedEventId === TODAY
+                ? `${POSITIONS_API}/today?timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`
+                : `${POSITIONS_API}?eventId=${encodeURIComponent(requestedEventId)}`;
             const response = await fetch(url, {
                 cache: 'no-store',
                 credentials: 'same-origin',
@@ -231,12 +262,19 @@ export function initializeMap(containerId, eventId = null) {
             const geoJson = createAthleteGeoJson(tracks);
             map.getSource('athlete-routes')?.setData(geoJson);
             const latestPositions = updateAthleteMarkers(tracks);
+            if (state.selectedAthleteId && !tracks.some(t => t.itemId === state.selectedAthleteId)) {
+                state.selectedAthleteId = null;
+            }
+            notifyParticipants(tracks);
+            updateHighlight();
             state.athleteBounds = { features: geoJson.features, latestPositions };
             fitInitialBounds();
         } catch (error) {
             if (error.name !== 'AbortError' && !state.disposed &&
                 sequence === state.updateSequence && requestedEventId === state.selectedEventId) {
                 console.error('Failed to update athlete positions:', error);
+                clearAthletes();
+                notifyParticipants([], 'Positionen konnten nicht geladen werden.');
                 state.athleteBounds ??= { features: [], latestPositions: new Map() };
                 fitInitialBounds();
             }
@@ -253,7 +291,11 @@ export function initializeMap(containerId, eventId = null) {
     async function loadEventRoutes() {
         clearEventRoutes();
         const eventId = state.selectedEventId;
-        if (!eventId || !map.getSource('event-routes')) return;
+        if (!eventId || eventId === TODAY || !map.getSource('event-routes')) {
+            state.routeFeatures = [];
+            fitInitialBounds();
+            return;
+        }
         const controller = new AbortController();
         state.routesController = controller;
         try {
@@ -305,74 +347,35 @@ export function initializeMap(containerId, eventId = null) {
             void updateAthletePositions();
         }
     }
+    state.selectEvent = selectEvent;
 
-    function createEventControl() {
-        return {
-            onAdd() {
-                this.container = document.createElement('div');
-                this.container.className = 'maplibregl-ctrl event-control';
-                Object.assign(this.container.style, {
-                    background: '#fff',
-                    borderRadius: '4px',
-                    padding: '8px',
-                    boxShadow: '0 1px 4px rgba(0,0,0,.3)',
-                    color: '#222'
-                });
-                this.select = document.createElement('select');
-                this.select.setAttribute('aria-label', 'Event auswählen');
-                this.select.style.maxWidth = '220px';
-                this.select.style.padding = '5px';
-                this.select.disabled = true;
-                this.select.add(new Option('Events werden geladen...', ''));
-                this.select.addEventListener('change', () => selectEvent(this.select.value));
-                this.container.appendChild(this.select);
-                void this.updateEvents();
-                return this.container;
-            },
-            async updateEvents() {
-                state.eventsController?.abort();
-                const controller = new AbortController();
-                state.eventsController = controller;
-                try {
-                    const response = await fetch(EVENTS_API, {
-                        cache: 'no-store',
-                        credentials: 'same-origin',
-                        signal: controller.signal
-                    });
-                    if (!response.ok) throw new Error(`Events API returned ${response.status}`);
-                    const events = await response.json();
-                    if (!Array.isArray(events)) throw new Error('Invalid events response');
-                    if (state.disposed || controller.signal.aborted) return;
-
-                    this.select.replaceChildren();
-                    this.select.add(new Option('Event auswählen', ''));
-                    for (const event of events) {
-                        if (event.id == null) continue;
-                        this.select.add(new Option(event.name ?? String(event.id), String(event.id)));
-                    }
-                    const currentExists = events.some(e => String(e.id) === state.selectedEventId);
-                    if (!currentExists && state.selectedEventId) selectEvent('');
-                    this.select.value = currentExists ? state.selectedEventId : '';
-                    this.select.disabled = events.length === 0;
-                    if (events.length === 0) this.select.options[0].text = 'Keine Events verfügbar';
-                } catch (error) {
-                    if (error.name !== 'AbortError' && !state.disposed) {
-                        console.error('Failed to load events:', error);
-                        this.select.replaceChildren(new Option('Events konnten nicht geladen werden', ''));
-                        this.select.disabled = true;
-                    }
-                } finally {
-                    if (state.eventsController === controller) state.eventsController = null;
-                }
-            },
-            onRemove() {
-                state.eventsController?.abort();
-                this.container.remove();
+    async function loadEvents() {
+        const controller = new AbortController();
+        state.eventsController = controller;
+        try {
+            const response = await fetch(EVENTS_API, {
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: controller.signal
+            });
+            if (!response.ok) throw new Error(`Events API returned ${response.status}`);
+            const events = await response.json();
+            if (!Array.isArray(events)) throw new Error('Invalid events response');
+            if (state.disposed || controller.signal.aborted) return;
+            await dotNetRef?.invokeMethodAsync('UpdateEvents',
+                events.filter(e => e.id != null).map(e => ({ id: String(e.id), name: e.name ?? String(e.id) })),
+                false);
+        } catch (error) {
+            if (error.name !== 'AbortError' && !state.disposed) {
+                console.error('Failed to load events:', error);
+                await dotNetRef?.invokeMethodAsync('UpdateEvents', [], true);
             }
-        };
+        } finally {
+            if (state.eventsController === controller) state.eventsController = null;
+        }
     }
 
-    map.addControl(createEventControl(), 'top-left');
+    void loadEvents();
 
     map.on('load', () => {
         if (state.disposed) return;
@@ -408,11 +411,36 @@ export function initializeMap(containerId, eventId = null) {
                 'line-opacity': 0.9
             }
         });
+        map.addLayer({
+            id: 'athlete-highlight-layer',
+            type: 'line',
+            source: 'athlete-routes',
+            filter: ['==', ['get', 'itemId'], ''],
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+                'line-color': ['get', 'color'],
+                'line-width': 8,
+                'line-opacity': 1
+            }
+        });
         void updateAthletePositions();
         state.timerId = setInterval(updateAthletePositions, UPDATE_INTERVAL);
     });
 
     return true;
+}
+
+export function selectAthlete(containerId, athleteId) {
+    const state = maps.get(containerId);
+    if (!state || state.disposed) return;
+    state.selectedAthleteId = athleteId;
+    state.updateHighlight();
+}
+
+export function selectMode(containerId, selection) {
+    const state = maps.get(containerId);
+    if (!state || state.disposed) return;
+    state.selectEvent(selection);
 }
 
 function fitGpxBounds(map, geoJson, latestPositions = new Map()) {

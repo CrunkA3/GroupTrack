@@ -228,6 +228,18 @@ public class FriendService(IDbContextFactory<ApplicationDbContext> factory)
             .ExecuteUpdateAsync(s => s.SetProperty(f => f.ShareAllAccessLevel, level));
     }
 
+    public async Task SetShareTodayAsync(string userId, string friendId, bool share)
+    {
+        await using var dbContext = await _factory.CreateDbContextAsync();
+        var updated = await dbContext.Friends
+            .Where(f => f.OwnerId == userId && f.FriendId == friendId)
+            .ExecuteUpdateAsync(s => s.SetProperty(f => f.ShareToday, share));
+        if (updated == 0)
+        {
+            throw new InvalidOperationException("Friendship not found.");
+        }
+    }
+
 
     /// <summary>
     /// Removes a friendship between two users.

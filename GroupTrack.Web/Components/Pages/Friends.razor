@@ -56,7 +56,7 @@
 
     <FluentSpacer Orientation="Orientation.Vertical" Height="1rem" />
     <h4>Meine Freunde</h4>
-    <FluentText>Verwalte, welche Berechtigungen deine Freunde für deine Events haben.</FluentText>
+    <FluentText>Verwalte, welche Berechtigungen deine Freunde für deine Events und deinen heutigen Track haben.</FluentText>
 
     @if (friends.Count == 0)
     {
@@ -102,6 +102,9 @@
                         <FluentOption Value="@(EventAccessLevel.Write)">Editor</FluentOption>
                         <FluentOption Value="@(EventAccessLevel.Admin)">Admin</FluentOption>
                     </FluentSelect>
+                    <FluentCheckbox Value="@friend.ShareToday"
+                                    ValueChanged="@(value => SetShareTodayAsync(friend, value))"
+                                    Label="Meinen heutigen Track teilen" />
                 </FluentStack>
             </FluentCard>
         }
@@ -186,6 +189,21 @@
         {
             await FriendService.SetShareAllAsync(userId, friend.FriendId, value.Value);
             friend.ShareAllAccessLevel = value.Value;
+        }
+    }
+
+    private async Task SetShareTodayAsync(Friend friend, bool share)
+    {
+        try
+        {
+            await FriendService.SetShareTodayAsync(userId, friend.FriendId, share);
+            friend.ShareToday = share;
+            message = null;
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "Friendship not found.")
+        {
+            message = "Diese Freundschaft besteht nicht mehr. Die Freundesliste wurde aktualisiert.";
+            await LoadAsync();
         }
     }
 

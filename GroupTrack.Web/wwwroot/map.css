@@ -7,6 +7,65 @@
     min-width: max-content;
 }
 
+.map-controls-overlay {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(250px, calc(100vw - 80px));
+}
+
+.map-selection-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+}
+
+.participant-control {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    max-height: min(45vh, 360px);
+    overflow-y: auto;
+    padding: 12px;
+}
+
+.participant-control ul {
+    display: grid;
+    gap: 2px;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.participant-button {
+    width: 100%;
+}
+
+.participant-color {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 8px;
+    border-radius: 50%;
+}
+
+.participant-name {
+    overflow-wrap: anywhere;
+}
+
+.participant-status {
+    font-size: 11px;
+    margin-left: 8px;
+    white-space: nowrap;
+}
+
 .maplibregl-popup-close-button {
     position: absolute;
     top: 4px;
