@@ -1,4 +1,5 @@
 using GroupTrack.Web.API.Services;
+using GroupTrack.Web.Components.Pages;
 using GroupTrack.Web.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +14,29 @@ namespace GroupTrack.Tests;
 
 public class PositionSharingTests
 {
+    [Theory]
+    [InlineData("today", "event")]
+    [InlineData("event", "today")]
+    [InlineData("", "today")]
+    public async Task StaleParticipantCallbackDoesNotChangeCurrentSelection(string current, string stale)
+    {
+        var page = new Home();
+        var type = typeof(Home);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var originalPeople = new List<Home.MapParticipant> { new() { ItemId = "current" } };
+        type.GetField("selection", flags)!.SetValue(page, current);
+        type.GetField("participants", flags)!.SetValue(page, originalPeople);
+        type.GetField("selectedAthleteId", flags)!.SetValue(page, "current");
+        type.GetField("participantMessage", flags)!.SetValue(page, "current message");
+
+        await page.UpdateParticipants(stale, [new() { ItemId = "stale" }], "stale message");
+
+        Assert.Equal(current, type.GetField("selection", flags)!.GetValue(page));
+        Assert.Same(originalPeople, type.GetField("participants", flags)!.GetValue(page));
+        Assert.Equal("current", type.GetField("selectedAthleteId", flags)!.GetValue(page));
+        Assert.Equal("current message", type.GetField("participantMessage", flags)!.GetValue(page));
+    }
+
     [Theory]
     [InlineData("UTC", 2024, 1, 1, 2024, 1, 1, 0)]
     [InlineData("America/Santiago", 2019, 9, 7, 2019, 9, 7, 4)]
@@ -95,6 +119,40 @@ public class PositionSharingTests
             var friends = new FriendService(factory);
             await friends.SetShareTodayAsync("shared", "viewer", false);
             Assert.DoesNotContain(await positions.GetTodayAsync("viewer", TimeZoneInfo.Utc), t => t.ItemId == "shared");
+        });
+    }
+
+    [Fact]
+    public async Task SharingRemovedFriendReportsAndReloads()
+    {
+        await WithDatabase(async factory =>
+        {
+            await using var db = factory.CreateDbContext();
+            db.Users.AddRange(Users("owner", "friend", "remaining"));
+            db.Friends.AddRange(
+                new Friend { OwnerId = "owner", FriendId = "friend" },
+                new Friend { OwnerId = "owner", FriendId = "remaining" });
+            await db.SaveChangesAsync();
+
+            var service = new FriendService(factory);
+            var page = new Friends();
+            var type = typeof(Friends);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            type.GetProperty("FriendService", flags)!.SetValue(page, service);
+            type.GetField("userId", flags)!.SetValue(page, "owner");
+            var staleFriend = (await service.GetFriendsAsync("owner")).Single(f => f.FriendId == "friend");
+            type.GetField("friends", flags)!.SetValue(page, new List<Friend> { staleFriend });
+            var setShare = type.GetMethod("SetShareTodayAsync", flags)!;
+
+            await (Task)setShare.Invoke(page, [staleFriend, true])!;
+            Assert.True(staleFriend.ShareToday);
+            await service.RemoveFriendAsync("friend", "owner");
+            await (Task)setShare.Invoke(page, [staleFriend, false])!;
+
+            Assert.True(staleFriend.ShareToday);
+            Assert.Contains("besteht nicht mehr", (string)type.GetField("message", flags)!.GetValue(page)!);
+            var friends = (List<Friend>)type.GetField("friends", flags)!.GetValue(page)!;
+            Assert.Equal("remaining", Assert.Single(friends).FriendId);
         });
     }
 

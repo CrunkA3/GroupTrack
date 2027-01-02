@@ -194,8 +194,17 @@
 
     private async Task SetShareTodayAsync(Friend friend, bool share)
     {
-        await FriendService.SetShareTodayAsync(userId, friend.FriendId, share);
-        friend.ShareToday = share;
+        try
+        {
+            await FriendService.SetShareTodayAsync(userId, friend.FriendId, share);
+            friend.ShareToday = share;
+            message = null;
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "Friendship not found.")
+        {
+            message = "Diese Freundschaft besteht nicht mehr. Die Freundesliste wurde aktualisiert.";
+            await LoadAsync();
+        }
     }
 
     private async Task RemoveAsync(Friend friend)

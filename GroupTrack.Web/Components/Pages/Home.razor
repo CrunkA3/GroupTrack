@@ -115,9 +115,8 @@
     {
         if (selection != selected)
         {
-            selectedAthleteId = null;
+            return Task.CompletedTask;
         }
-        selection = selected;
         participants = people;
         participantMessage = message;
         if (selectedAthleteId is not null && !people.Any(p => p.ItemId == selectedAthleteId))
