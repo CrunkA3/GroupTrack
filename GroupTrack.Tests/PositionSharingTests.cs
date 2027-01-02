@@ -7,11 +7,47 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Reflection;
 
 namespace GroupTrack.Tests;
 
 public class PositionSharingTests
 {
+    [Theory]
+    [InlineData("UTC", 2024, 1, 1, 2024, 1, 1, 0)]
+    [InlineData("America/Santiago", 2019, 9, 7, 2019, 9, 7, 4)]
+    [InlineData("America/Santiago", 2019, 9, 8, 2019, 9, 8, 4)]
+    [InlineData("America/Santiago", 2019, 9, 9, 2019, 9, 9, 3)]
+    [InlineData("America/Havana", 2019, 11, 3, 2019, 11, 3, 4)]
+    public void DayBoundaryUsesFirstValidAndEarliestOccurrence(
+        string zoneId, int year, int month, int day, int utcYear, int utcMonth, int utcDay, int utcHour)
+    {
+        var boundary = new DateTime(year, month, day);
+        var actual = DayBoundaryToUtc(boundary, TimeZoneInfo.FindSystemTimeZoneById(zoneId));
+
+        Assert.Equal(new DateTime(utcYear, utcMonth, utcDay, utcHour, 0, 0, DateTimeKind.Utc), actual);
+    }
+
+    [Fact]
+    public void DayBoundaryFindsExactEndOfGap()
+    {
+        var start = TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 23, 30, 30, 500), 9, 7);
+        var end = TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 3);
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            new DateTime(2019, 1, 1), new DateTime(2019, 12, 31), TimeSpan.FromHours(1), start, end);
+        var timeZone = TimeZoneInfo.CreateCustomTimeZone("Test", TimeSpan.Zero, "Test", "Test", "Test DST", [rule]);
+
+        var actual = DayBoundaryToUtc(new DateTime(2019, 9, 8), timeZone);
+
+        Assert.Equal(new DateTime(2019, 9, 7, 23, 30, 30, 500, DateTimeKind.Utc), actual);
+    }
+
+    private static DateTime DayBoundaryToUtc(DateTime boundary, TimeZoneInfo timeZone)
+    {
+        var method = typeof(PositionService).GetMethod("DayBoundaryToUtc", BindingFlags.NonPublic | BindingFlags.Static)!;
+        return (DateTime)method.Invoke(null, [boundary, timeZone])!;
+    }
+
     [Fact]
     public void SharingMigrationMatchesFriendModel()
     {

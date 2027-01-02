@@ -51,11 +51,37 @@ public partial class PositionService(ILogger<PositionService> logger, EventServi
     public async Task<IEnumerable<PositionResponseTrack>> GetTodayAsync(string userId, TimeZoneInfo timeZone)
     {
         var today = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone).Date;
-        var start = TimeZoneInfo.ConvertTimeToUtc(today, timeZone);
-        var end = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(1), timeZone);
+        var start = DayBoundaryToUtc(today, timeZone);
+        var end = DayBoundaryToUtc(today.AddDays(1), timeZone);
         var users = _dbContext.Users.Where(u => u.Id == userId ||
             _dbContext.Friends.Any(f => f.OwnerId == u.Id && f.FriendId == userId && f.ShareToday));
         return await GetTracksAsync(users, start, end, inclusiveEnd: false);
+    }
+
+    private static DateTime DayBoundaryToUtc(DateTime boundary, TimeZoneInfo timeZone)
+    {
+        if (timeZone.IsInvalidTime(boundary))
+        {
+            var invalid = boundary;
+            do
+            {
+                boundary = boundary.AddMinutes(1);
+            } while (timeZone.IsInvalidTime(boundary));
+
+            while (boundary.Ticks - invalid.Ticks > 1)
+            {
+                var middle = invalid.AddTicks((boundary.Ticks - invalid.Ticks) / 2);
+                if (timeZone.IsInvalidTime(middle))
+                    invalid = middle;
+                else
+                    boundary = middle;
+            }
+        }
+
+        if (timeZone.IsAmbiguousTime(boundary))
+            return new DateTimeOffset(boundary, timeZone.GetAmbiguousTimeOffsets(boundary).Max()).UtcDateTime;
+
+        return TimeZoneInfo.ConvertTimeToUtc(boundary, timeZone);
     }
 
     private async Task<IEnumerable<PositionResponseTrack>> GetTracksAsync(
