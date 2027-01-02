@@ -156,6 +156,7 @@ public class FriendService(ApplicationDbContext dbContext)
         }
 
         _dbContext.Friends.AddRange(friendships);
+        await _dbContext.SaveChangesAsync();
 
         return new(AcceptInviteResult.Accepted, invite.Creator);
     }
